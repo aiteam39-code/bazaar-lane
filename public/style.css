@@ -710,10 +710,28 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
   .category-tile:hover .tile-photo, .promo-card:hover { box-shadow: var(--shadow-float); }
 }
 
-/* One sideways row of products per category. */
-.category-rows .category-row { margin-bottom: var(--space-5); }
-.category-row h2 { margin: 0; }
+/* One sideways row of products per category, each in its own card that opens and closes like a folder. */
+.rows-tools { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.rows-tools p { margin: 0; font: var(--text-type-caption); }
+.rows-tools button { min-height: 44px; }
+.category-rows { display: grid; gap: var(--space-3); margin-bottom: var(--space-5); }
+.category-row { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
+.category-row.is-loading { padding: var(--space-3) var(--space-4); }
+.row-summary { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-2) var(--space-4);
+  cursor: pointer; list-style: none; border-radius: var(--radius-lg); }
+.row-summary::-webkit-details-marker { display: none; }
+.row-summary:hover { background: var(--surface-sunk); }
+.category-row[open] > .row-summary { border-bottom: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.row-title { margin: 0; flex: 1; min-width: 0; }
+.row-count { font: var(--text-type-caption); color: var(--ink-muted); white-space: nowrap; }
+.row-chevron { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: var(--radius-pill);
+  background: var(--surface-sunk); color: var(--ink); flex-shrink: 0; }
+.row-chevron svg { width: 18px; height: 18px; transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-out); }
+.category-row[open] .row-chevron svg { transform: rotate(-90deg); }
+.row-body { padding: var(--space-2) var(--space-4) var(--space-3); }
+.row-body .see-all { margin-top: var(--space-1); }
 .see-all { font: var(--text-type-label); min-height: 44px; display: inline-flex; align-items: center; }
+@media (prefers-reduced-motion: reduce) { .row-chevron svg { transition: none; } }
 .row-shell { position: relative; }
 .product-row { list-style: none; margin: 0 calc(-1 * var(--space-1)); padding: var(--space-2) var(--space-1); display: grid; grid-auto-flow: column;
   grid-auto-columns: 42%; gap: var(--space-3); overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
