@@ -14,6 +14,9 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 let nextRowOffset = 0;
 let rowsDone = false;
 let rowsLoading = false;
+const ROWS_OPEN_AT_START = 1; // the first category folders start open, the rest closed
+let rowsMade = 0;
+let openAllRows = false; // true after "Open all", so rows that load later open too
 
 // Moves an old home-page search or category address to its own page.
 function moveOldAddresses() {
@@ -203,33 +206,53 @@ function drawStepper(control, product, quantity) {
   draw(quantity);
 }
 
-// One category row: the name on the left, "See all" on the right, the products in a sideways row that snaps,
-// with round arrows on a laptop (a phone swipes).
+// One category row as a folder that opens and closes (a <details> box): the name, how many products and a chevron
+// on its bar; inside, "See all" and the products in a sideways row that snaps, with round arrows on a laptop (a phone
+// swipes). The first rows start open, the rest closed, so the page stays short.
 function categoryRow(row) {
-  const section = make('section', 'category-row');
-  const titleId = 'row-title-' + row.category.id;
-  section.setAttribute('aria-labelledby', titleId);
-  const head = make('div', 'section-head');
-  const title = make('h2', '', row.category.name);
-  title.id = titleId;
-  const seeAll = make('a', 'see-all', 'See all');
+  const section = make('details', 'category-row');
+  section.open = openAllRows || rowsMade < ROWS_OPEN_AT_START;
+  rowsMade += 1;
+  const bar = make('summary', 'row-summary');
+  const title = make('h2', 'row-title', row.category.name);
+  const count = row.category.product_count || row.products.length;
+  const chevron = make('span', 'row-chevron');
+  chevron.append(kitIcon('arrow'));
+  bar.append(title, make('span', 'row-count', count === 1 ? '1 product' : `${count} products`), chevron);
+  const body = make('div', 'row-body');
+  const seeAll = make('a', 'see-all', 'See all ' + row.category.name);
   seeAll.href = '/category/' + row.category.slug;
-  seeAll.setAttribute('aria-label', 'See all of ' + row.category.name);
-  head.append(title, seeAll);
   const shell = make('div', 'row-shell');
   const list = make('ul', 'product-row');
   list.append(...row.products.map(rowCard));
   const back = arrowButton('Back', `Scroll ${row.category.name} back`, -1, list);
   const forward = arrowButton('Next', `Scroll ${row.category.name} forward`, 1, list);
   shell.append(back, list, forward);
-  section.append(head, shell);
+  body.append(shell, seeAll);
+  section.append(bar, body);
   const sync = () => {
     back.disabled = list.scrollLeft <= 2;
     forward.disabled = list.scrollLeft + list.clientWidth >= list.scrollWidth - 2;
   };
   list.addEventListener('scroll', sync, { passive: true });
+  section.addEventListener('toggle', () => { sync(); syncToggleAllButton(); });
   setTimeout(sync, 0);
   return section;
+}
+
+// The "Open all" / "Close all" button above the rows: it names what a click will do.
+function syncToggleAllButton() {
+  const rows = [...document.querySelectorAll('#category-rows details.category-row')];
+  const anyClosed = rows.length === 0 || rows.some((row) => !row.open);
+  document.getElementById('toggle-all-rows').textContent = anyClosed ? 'Open all' : 'Close all';
+}
+
+// Opens every category (and the ones still to load), or closes them all.
+function toggleAllRows() {
+  const rows = [...document.querySelectorAll('#category-rows details.category-row')];
+  openAllRows = rows.some((row) => !row.open);
+  rows.forEach((row) => { row.open = openAllRows; });
+  syncToggleAllButton();
 }
 
 // A round arrow that scrolls a row back or forward by most of its width.
@@ -272,6 +295,7 @@ async function loadMoreRows() {
     skeletons.forEach((skeleton) => skeleton.remove());
     const sections = data.rows.map(categoryRow);
     host.append(...sections);
+    syncToggleAllButton();
     nextRowOffset = data.next_offset;
     rowsDone = data.done;
     document.getElementById('rows-more').textContent = rowsDone ? '' : 'Scroll down for more categories.';
@@ -355,6 +379,7 @@ if (window.homeData) {
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll, { passive: true });
   loadPickedForYou();
+  document.getElementById('toggle-all-rows').addEventListener('click', toggleAllRows);
   Promise.all([loadHome(), loadNewProducts(), loadMoreRows(), loadShops()]).then(loadWhileNear).catch((error) => {
     showMessage(document.getElementById('message'), error.message, 'error');
   });

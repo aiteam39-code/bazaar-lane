@@ -53,7 +53,7 @@ router.get('/api/home/rows', async (req, res) => {
       FROM products JOIN sellers ON sellers.id = products.seller_id
       WHERE products.category_id = ? AND ${BUYABLE}
       ORDER BY products.created_at DESC, products.id DESC LIMIT ?`, tile.id, PRODUCTS_PER_ROW);
-    rows.push({ category: { id: tile.id, name: tile.name, slug: tile.slug }, products: products.map(rowProduct) });
+    rows.push({ category: { id: tile.id, name: tile.name, slug: tile.slug, product_count: tile.product_count }, products: products.map(rowProduct) });
   }
   res.json({ rows, next_offset: offset + rows.length, done: offset + rows.length >= tiles.length });
 });
