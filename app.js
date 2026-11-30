@@ -60,6 +60,7 @@ app.use(cdnCaching);
 
 // One file of routes for each area. More areas are added in later sectors.
 app.use(require('./routes/auth'));
+app.use(require('./routes/account')); // customer accounts: sign up, orders and the wishlist
 app.use(require('./routes/sellers'));
 app.use(require('./routes/products'));
 app.use(require('./routes/gallery')); // a product's extra photos and details list

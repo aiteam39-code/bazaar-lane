@@ -2288,6 +2288,77 @@ async function runChecks() {
     expect(js.includes("'carousel'"), 'the carousel stays behind ?view=carousel');
   });
 
+  await check('ACCOUNT', 'A customer signs up (bad details refused box by box, a used email refused, the password saved only as a hash), logs in to their account, and is refused seller and admin data and pages; an order placed while logged in is kept in the account, a guest order is kept only with its own tracking link, and nobody else sees either; the wishlist is saved to the account, merges a browser list, and is private', async () => {
+    const bad = await newBrowser().call('POST', '/api/customers/signup', { name: 'Z', email: 'not-an-email', password: 'short' });
+    expect(bad.status === 400 && bad.data.fields && bad.data.fields.name && bad.data.fields.email && bad.data.fields.password,
+      `bad sign-up should name every box, got ${show(bad)}`);
+    const anna = newBrowser();
+    const made = await anna.call('POST', '/api/customers/signup', { name: 'ZZ Anna Customer', email: 'ZZ-Anna@check.test', password: ZZ_PASSWORD });
+    expect(made.status === 201 && made.data.redirect === '/account' && anna.cookie, `sign-up should work and log in, got ${show(made)}`);
+    expect(/bl_customer=1/.test(made.headers.get('set-cookie') || ''), 'sign-up sets the customer hint cookie');
+    const row = await db.get("SELECT * FROM users WHERE email = 'zz-anna@check.test'");
+    expect(row && row.role === 'customer' && row.seller_id === null && row.password_hash.startsWith('scrypt:') && !row.password_hash.includes(ZZ_PASSWORD),
+      'the customer is saved with role customer and a hashed password');
+    const again = await newBrowser().call('POST', '/api/customers/signup', { name: 'ZZ Again', email: 'zz-anna@check.test', password: ZZ_PASSWORD });
+    const sellerEmail = await newBrowser().call('POST', '/api/customers/signup', { name: 'ZZ Again', email: demo('Chilli Lane Pantry').email, password: ZZ_PASSWORD });
+    expect(again.status === 409 && sellerEmail.status === 409, `a used email is refused, got ${show(again)} and ${show(sellerEmail)}`);
+
+    const me = await anna.call('GET', '/api/account');
+    expect(me.status === 200 && me.data.name === 'ZZ Anna Customer' && me.data.email === 'zz-anna@check.test', `the account answers, got ${show(me)}`);
+    const login = await newBrowser().call('POST', '/api/login', { email: 'zz-anna@check.test', password: ZZ_PASSWORD });
+    expect(login.status === 200 && login.data.role === 'customer' && login.data.redirect === '/account', `customer login goes to /account, got ${show(login)}`);
+    expect((await newBrowser().call('GET', '/api/account')).status === 401, 'a visitor gets 401 on the account');
+    const seller = await loginAs(demo('Chilli Lane Pantry').email, demo('Chilli Lane Pantry').password);
+    expect((await seller.call('GET', '/api/account')).status === 403, 'a seller gets 403 on the customer account');
+    for (const [method, url] of [['GET', '/api/seller/products'], ['GET', '/api/seller/orders'], ['GET', '/api/admin/dashboard'], ['GET', '/api/admin/orders']]) {
+      const answer = await anna.call(method, url);
+      expect(answer.status === 403, `a customer gets 403 on ${url}, got ${show(answer)}`);
+    }
+    for (const page of ['/admin/', '/seller/']) {
+      expect((await anna.call('GET', page)).status === 403, `a customer cannot open ${page}`);
+    }
+
+    const buyable = (await newBrowser().call('GET', '/api/products?sort=newest&limit=5')).data.products;
+    expect(buyable.length >= 2, 'there are products to buy');
+    const [first, second] = buyable;
+    const kept = await anna.call('POST', '/api/checkout', zzCheckout([{ product_id: first.id, quantity: 1 }]));
+    expect(kept.status === 201, `a logged-in customer can check out, got ${show(kept)}`);
+    const keptToken = kept.data.tracking_url.split('/')[2];
+    const guest = await placeOrder([{ product_id: second.id, quantity: 1 }]);
+    expect(guest.answer.status === 201, `a guest can still check out, got ${show(guest.answer)}`);
+    let mine = (await anna.call('GET', '/api/account/orders')).data.orders.map((order) => order.token);
+    expect(mine.includes(keptToken) && !mine.includes(guest.token), 'the account lists its own order, not the guest order');
+    const bob = newBrowser();
+    await bob.call('POST', '/api/customers/signup', { name: 'ZZ Bob Customer', email: 'zz-bob@check.test', password: ZZ_PASSWORD });
+    expect((await bob.call('GET', '/api/account/orders')).data.orders.length === 0, "another customer does not see Anna's orders");
+    await anna.call('POST', '/api/account/orders/keep', { tokens: [guest.token, 'f'.repeat(64), 'not-a-token'] });
+    mine = (await anna.call('GET', '/api/account/orders')).data.orders.map((order) => order.token);
+    expect(mine.includes(guest.token), 'a guest order is kept in the account with its own tracking link');
+    const stolen = await bob.call('POST', '/api/account/orders/keep', { tokens: [keptToken] });
+    expect(stolen.data.kept === 0 && (await bob.call('GET', '/api/account/orders')).data.orders.length === 0, 'an order already in an account is never moved');
+
+    const savedOne = await anna.call('PUT', '/api/account/wishlist/' + first.id);
+    expect(savedOne.status === 200, `a product can be saved, got ${show(savedOne)} for ${JSON.stringify(first.id)}`);
+    expect((await anna.call('PUT', '/api/account/wishlist/' + first.id)).status === 200, 'saving twice changes nothing');
+    expect((await anna.call('PUT', '/api/account/wishlist/999999999')).status === 404, 'a product that does not exist cannot be saved');
+    await anna.call('POST', '/api/account/wishlist/merge', { ids: [second.id, -1, 'x', 999999999] });
+    let saved = (await anna.call('GET', '/api/account/wishlist')).data;
+    expect(saved.ids.length === 2 && saved.ids.includes(first.id) && saved.ids.includes(second.id) && saved.products.every((p) => p.name && p.url),
+      `the wishlist holds the saved and merged products, got ${JSON.stringify(saved.ids)}`);
+    expect((await bob.call('GET', '/api/account/wishlist')).data.ids.length === 0, "another customer does not see Anna's wishlist");
+    expect((await newBrowser().call('GET', '/api/account/wishlist')).status === 401, 'a visitor gets 401 on the wishlist');
+    await anna.call('DELETE', '/api/account/wishlist/' + first.id);
+    saved = (await anna.call('GET', '/api/account/wishlist')).data;
+    expect(saved.ids.length === 1 && saved.ids[0] === second.id, 'a product can be removed from the wishlist');
+
+    for (const [page, title] of [['/signup', 'Create an account'], ['/account', 'Your account']]) {
+      const html = String((await newBrowser().call('GET', page)).data);
+      expect(html.includes(`<title>${title} | `) && (html.match(/<h1[\s>]/g) || []).length === 1, `${page} has its own title and one H1`);
+    }
+    const robots = String((await newBrowser().call('GET', '/robots.txt')).data);
+    expect(robots.includes('Disallow: /account'), 'robots.txt keeps out /account');
+  });
+
   await check('X1', 'The season is on inside its dates (1 to 26 December, until 23:59) and off outside them, by itself, with no deploy', async () => {
     const moments = [[`${year}-11-30T23:59:00`, null], [`${year}-12-01T00:00:30`, 'christmas'], [`${year}-12-10T12:00:00`, 'christmas'],
       [`${year}-12-26T23:59:30`, 'christmas'], [`${year}-12-27T00:00:30`, null]];
