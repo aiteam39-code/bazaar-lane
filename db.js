@@ -74,7 +74,7 @@ function getPool() {
 // ---------- Running SQL ----------
 
 // Tables whose rows have no numeric id (an INSERT into them does not ask for one back).
-const NO_ID = new Set(['settings', 'product_views', 'phone_codes', 'sessions', 'photos']);
+const NO_ID = new Set(['settings', 'product_views', 'phone_codes', 'sessions', 'photos', 'wishlist']);
 
 // Turns the SQL the app writes into Postgres SQL: ? -> $1 $2 ..., LIKE -> ILIKE (letter case ignored, as before),
 // "x COLLATE NOCASE" -> lower(x), "INSERT OR IGNORE" -> ON CONFLICT DO NOTHING, and an INSERT gets RETURNING id.
@@ -446,6 +446,14 @@ const SCHEMA_SQL = `
     );
     CREATE INDEX IF NOT EXISTS product_photos_by_product ON product_photos(product_id, position);
 
+    -- A customer's saved products (the wishlist), one row per product.
+    CREATE TABLE IF NOT EXISTS wishlist (
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, product_id)
+    );
+
     CREATE OR REPLACE FUNCTION search_text(value TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$ SELECT lower(normalize(value, NFC)) $$;
 `;
 
@@ -495,12 +503,27 @@ const ADDED_COLUMNS = [
   ['sellers', 'gstin', "TEXT NOT NULL DEFAULT ''"],          // optional
   ['sellers', 'pickup_address', "TEXT NOT NULL DEFAULT ''"],
   ['sellers', 'pickup_pin', "TEXT NOT NULL DEFAULT ''"],
+  // Customer accounts: a customer's name, and the account an order was placed from (empty for a guest order).
+  ['users', 'name', "TEXT NOT NULL DEFAULT ''"],
+  ['customer_orders', 'user_id', 'INTEGER REFERENCES users(id)'],
 ];
 async function addMissingColumns() {
   for (const [table, column, definition] of ADDED_COLUMNS) {
     await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${definition}`);
   }
   await fillPaymentPublicIds();
+  await allowCustomerLogins();
+}
+
+// Lets the users table hold customers too (role 'customer', no shop). The first tables only allowed admin and seller;
+// their two checks are swapped, once, for one that allows all three. No row changes.
+async function allowCustomerLogins() {
+  const done = await db.get("SELECT 1 AS found FROM pg_constraint WHERE conname = 'users_role_valid'");
+  if (done) return;
+  await db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check, DROP CONSTRAINT IF EXISTS users_check');
+  await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_valid CHECK (
+    (role = 'admin' AND seller_id IS NULL) OR (role = 'seller' AND seller_id IS NOT NULL) OR (role = 'customer' AND seller_id IS NULL))`);
+  await db.exec('CREATE INDEX IF NOT EXISTS customer_orders_by_user ON customer_orders (user_id)');
 }
 
 // Gives every payment without one a random public id (32 hex letters), and makes public ids unique.
