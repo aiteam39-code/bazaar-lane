@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create an account - Bazaar Lane</title>
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header" data-customer-header></header>
+
+  <main class="narrow">
+    <h1>Create an account</h1>
+    <p class="muted">Keep your orders and saved products in one place, on any device. You can still check out without an account.</p>
+
+    <form id="signup-form" class="card" novalidate>
+      <div class="field">
+        <label for="name">Your name</label>
+        <input id="name" type="text" autocomplete="name" maxlength="60" required aria-describedby="name-error">
+        <div id="name-error" class="field-error" role="alert"></div>
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" maxlength="100" required aria-describedby="email-hint email-error">
+        <div id="email-hint" class="hint">You log in with this email.</div>
+        <div id="email-error" class="field-error" role="alert"></div>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="new-password" maxlength="100" required aria-describedby="password-hint password-error">
+        <div id="password-hint" class="hint">At least 8 characters.</div>
+        <div id="password-error" class="field-error" role="alert"></div>
+      </div>
+      <div id="message" class="message" role="alert"></div>
+      <button type="submit" class="wide">Create account</button>
+    </form>
+
+    <p>Already have an account? <a href="/login.html">Log in</a></p>
+  </main>
+
+  <footer class="site-footer" data-customer-footer></footer>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/signup.js" defer></script>
+</body>
+</html>

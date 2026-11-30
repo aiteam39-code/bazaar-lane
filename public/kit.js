@@ -128,7 +128,7 @@ function bagQuantityOf(productId) {
   return line ? line.quantity : 0;
 }
 
-// ---------- The wishlist (saved in this browser only) ----------
+// ---------- The wishlist (saved in this browser, and in the account while a customer is logged in) ----------
 
 const WISHLIST_KEY = 'bazaarWishlist';
 
@@ -142,14 +142,39 @@ function readWishlist() {
   }
 }
 
-// Saves or forgets one product in the wishlist.
+// Saves or forgets one product in the wishlist (in this browser, and in the account when a customer is logged in).
 function setWishlisted(productId, saved) {
-  const list = readWishlist().filter((id) => id !== productId);
-  if (saved) list.push(productId);
+  writeWishlist(readWishlist().filter((id) => id !== productId).concat(saved ? [productId] : []));
+  if (customerLoggedIn()) {
+    api(saved ? 'PUT' : 'DELETE', '/api/account/wishlist/' + productId).catch(() => {}); // the heart on the page still shows it
+  }
+}
+
+// Writes the wishlist in this browser.
+function writeWishlist(list) {
   try {
     localStorage.setItem(WISHLIST_KEY, JSON.stringify(list));
   } catch (e) {
     // Saving is blocked: the heart still works on this page.
+  }
+}
+
+// Once per tab after logging in: adds the products saved in this browser to the account, then keeps the account's
+// list here, so every heart shows what the account has saved.
+async function syncWishlistWithAccount() {
+  if (!customerLoggedIn()) return;
+  try {
+    if (sessionStorage.getItem('bazaarWishlistSynced') === '1') return;
+  } catch (e) {
+    // No session storage: sync on every page, which still works.
+  }
+  try {
+    await api('POST', '/api/account/wishlist/merge', { ids: readWishlist() });
+    const answer = await api('GET', '/api/account/wishlist');
+    writeWishlist(answer.ids);
+    try { sessionStorage.setItem('bazaarWishlistSynced', '1'); } catch (e) { /* ignored */ }
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) forgetCustomerHint(); // the login ended, or it is a staff login
   }
 }
 
@@ -289,7 +314,9 @@ function buildCustomerHeader(host) {
   sell.href = '/sell';
   const orders = make('a', 'orders-link', 'My orders');
   orders.href = '/orders.html';
-  nav.append(menu, sell, orders, sideMenuButton());
+  const account = make('a', 'account-link', customerLoggedIn() ? 'Account' : 'Log in');
+  account.href = customerLoggedIn() ? '/account' : '/login.html';
+  nav.append(menu, sell, orders, account, sideMenuButton());
 
   bar.append(brandBox, search, nav, right);
   host.replaceChildren(bar);
@@ -497,7 +524,7 @@ const FOOTER_SHOP_CATEGORIES = 5;                 // the biggest categories in t
 // The footer of every customer page: four columns (Shop, Sell, Help, Company), then the support email and the year.
 function buildCustomerFooter(host) {
   const columns = make('div', 'footer-columns');
-  const shop = footerColumn('Shop', [['My orders', '/orders.html']]);
+  const shop = footerColumn('Shop', [['My orders', '/orders.html'], customerLoggedIn() ? ['Your account', '/account'] : ['Create an account', '/signup']]);
   columns.append(
     shop,
     footerColumn('Sell', [['Sell on ' + siteName(), '/sell'], ['Seller guidelines', '/seller-guidelines'], ['Seller log in', '/login.html']]),
@@ -580,7 +607,8 @@ function openSideMenu(button) {
   const close = make('button', 'side-close', 'Close');
   close.type = 'button';
   const shopList = make('ul', 'side-links');
-  for (const [text, address] of [['My orders', '/orders.html'], ['Sell on ' + siteName(), '/sell']]) {
+  const accountLinks = customerLoggedIn() ? [['Your account', '/account']] : [['Log in', '/login.html'], ['Create an account', '/signup']];
+  for (const [text, address] of [['My orders', '/orders.html'], ...accountLinks, ['Sell on ' + siteName(), '/sell']]) {
     const item = make('li');
     const link = make('a', '', text);
     link.href = address;
@@ -619,6 +647,7 @@ function openSideMenu(button) {
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-customer-header]').forEach(buildCustomerHeader);
   document.querySelectorAll('[data-customer-footer]').forEach(buildCustomerFooter);
+  syncWishlistWithAccount();
 });
 window.addEventListener('storage', (event) => {
   if (event.key === CART_KEY) drawBagCount();

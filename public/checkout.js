@@ -479,4 +479,19 @@ async function sendPaymentResult(result) {
   }
 }
 
+// A logged-in customer: their name and email are filled in (only into empty boxes; they can still change them).
+async function fillFromAccount() {
+  if (!customerLoggedIn()) return;
+  try {
+    const me = await api('GET', '/api/account');
+    for (const [box, value] of [['customer-name', me.name], ['email', me.email]]) {
+      const input = document.getElementById(box);
+      if (input && !input.value) input.value = value;
+    }
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) forgetCustomerHint();
+  }
+}
+
 loadCheckout();
+fillFromAccount();

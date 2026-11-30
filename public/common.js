@@ -27,6 +27,7 @@ async function api(method, url, body) {
   if (!response.ok) {
     const error = new Error(data.error || 'Something went wrong. Please try again.');
     error.status = response.status;
+    if (data.fields && typeof data.fields === 'object') error.fields = data.fields; // the server's problem per box
     throw error;
   }
   return data;
@@ -189,6 +190,17 @@ function rememberOrder(order) {
   } catch (e) {
     // Saving is blocked: the tracking link still works, it just is not remembered.
   }
+}
+
+// True while a customer is logged in. The server sets a plain hint cookie at login (bl_customer); it holds no secret,
+// and every account answer is still checked on the server with the real login cookie.
+function customerLoggedIn() {
+  return /(?:^|;\s*)bl_customer=1(?:;|$)/.test(document.cookie);
+}
+
+// Forgets the hint (after logging out, or when the server says this is not a customer login any more).
+function forgetCustomerHint() {
+  document.cookie = 'bl_customer=; Max-Age=0; Path=/; SameSite=Lax';
 }
 
 // The orders placed in this browser: [{ code, token, total, at }], newest first.
