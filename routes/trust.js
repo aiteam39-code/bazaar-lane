@@ -109,10 +109,11 @@ router.get('/sitemap.xml', async (req, res) => {
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 });
 
-// /robots.txt: everything may be read except the staff pages, the private tracking links and the payment pages.
+// /robots.txt: everything may be read except the staff pages, the customer account pages, the private tracking links
+// and the payment pages.
 router.get('/robots.txt', (req, res) => {
   res.type('text/plain').send(['User-agent: *', 'Disallow: /admin', 'Disallow: /seller', 'Disallow: /track', 'Disallow: /pay',
-    'Disallow: /api', `Sitemap: ${siteUrl(req)}/sitemap.xml`, ''].join('\n'));
+    'Disallow: /account', 'Disallow: /register', 'Disallow: /api', `Sitemap: ${siteUrl(req)}/sitemap.xml`, ''].join('\n'));
 });
 
 // The friendly "page not found" page (status 404), with the search box and a link home. server.js uses it last.
