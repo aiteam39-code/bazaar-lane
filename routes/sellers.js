@@ -1,9 +1,10 @@
 // routes/sellers.js - seller sign-up, and the admin's Shops page (approve, reject, suspend, reactivate).
 const express = require('express');
-const { db, nowIso } = require('../db');
+const { db, nowIso, photoUrl } = require('../db');
 const auth = require('../auth');
 const mail = require('../mail');
-const { rupees, paiseFromRupeesText } = require('../money');
+const { sendPage, pageTitle } = require('../pages');
+const { rupees, paiseFromRupeesText, commissionFor } = require('../money');
 
 const router = express.Router();
 const { HttpError } = auth;
@@ -34,6 +35,15 @@ function nextShopStep(status) {
 const NEW_SHOP_SHIPPING_FEE = rupees(50);
 const NEW_SHOP_FREE_SHIPPING_OVER = rupees(499);
 
+// The seller sign-up page, sent by the server like every customer page, so it wears the same look (and season) as
+// the storefront and gets its own title and description.
+router.get('/seller/signup.html', async (req, res) => {
+  await sendPage(res, 'seller/signup.html', {
+    title: pageTitle('Open your shop'),
+    description: 'Open your own shop on Bazaar Lane: sign up with your shop name, email and phone. We check every new shop, usually within a day.',
+  });
+});
+
 // Seller sign-up: shop name, email, password and a 10-digit phone. The shop starts as pending, and the seller is logged in.
 router.post('/api/sellers/signup', async (req, res) => {
   const form = readSignupForm(req.body || {});
@@ -49,11 +59,11 @@ router.get('/api/admin/shops', auth.requireRole('admin'), async (req, res) => {
   const order = tab === 'pending' ? 'sellers.created_at ASC' : 'sellers.shop_name COLLATE NOCASE ASC';
   const shops = await db.all(`
     SELECT sellers.id, sellers.shop_name, sellers.slug, sellers.phone, sellers.status,
-           sellers.status_reason, sellers.created_at, users.email
+           sellers.status_reason, sellers.created_at, users.email, ${PAYOUT_COLUMNS}
     FROM sellers LEFT JOIN users ON users.seller_id = sellers.id
     WHERE sellers.status = ?
     ORDER BY ${order}`, tab);
-  res.json({ tab, counts: await countShopsByStatus(), shops });
+  res.json({ tab, counts: await countShopsByStatus(), shops: shops.map(withMaskedPayoutDetails) });
 });
 
 // Admin: approve, reject (reason needed), suspend (reason needed) or reactivate one shop.
@@ -83,14 +93,16 @@ router.post('/api/admin/shops/:id/:action', auth.requireRole('admin'), async (re
   res.json({ ok: true, status: action.to, message: `${shop.shop_name} is now ${action.to}.` });
 });
 
-// Seller: their own shop settings (a pending or suspended shop may look, only an open shop may change them).
+// Seller: their own shop settings and payout details (a suspended shop may look; a pending shop may get ready).
 router.get('/api/seller/shop', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
-  res.json({ shop: await shopSettings(req.shop.id), return_choices: RETURN_CHOICES });
+  const payout = await db.get(`SELECT ${PAYOUT_COLUMNS} FROM sellers WHERE id = ?`, req.shop.id);
+  res.json({ shop: await shopSettings(req.shop.id), payout, return_choices: RETURN_CHOICES });
 });
 
 // Seller: change their shop's name, description, city, dispatch days, return window, shipping fee and free-shipping
-// limit. The web address (slug) never changes. Old orders keep what was copied into them.
-router.put('/api/seller/shop', auth.requireSeller('active'), async (req, res) => {
+// limit. The web address (slug) never changes. Old orders keep what was copied into them. A pending shop may get its
+// settings ready too; it still only goes live when the admin approves it.
+router.put('/api/seller/shop', auth.requireSeller('active', 'pending'), async (req, res) => {
   const form = readShopSettings(req.body || {});
   const sameName = await db.get('SELECT id FROM sellers WHERE lower(shop_name) = lower(?) AND id <> ?', form.shopName, req.shop.id);
   if (sameName) throw new HttpError(409, 'Another shop already has this name. Please choose another name.');
@@ -102,13 +114,30 @@ router.put('/api/seller/shop', auth.requireSeller('active'), async (req, res) =>
   res.json({ ok: true, shop: await shopSettings(req.shop.id), message: 'Your shop settings were saved.' });
 });
 
-// The "Sell with us" page: the default commission and the early-bird offer, with how many places are left.
+// Seller: their own payout details: who gets paid, UPI ID or bank account + IFSC, PAN, GSTIN (optional), and the
+// pickup address with its PIN. The server checks every format. Only this seller's own shop is changed.
+router.put('/api/seller/payout-details', auth.requireSeller('active', 'pending', 'suspended'), async (req, res) => {
+  const form = readPayoutDetails(req.body || {});
+  await db.run(`
+    UPDATE sellers SET payout_name = ?, payout_upi = ?, payout_account = ?, payout_ifsc = ?, pan = ?, gstin = ?,
+      pickup_address = ?, pickup_pin = ? WHERE id = ?`,
+    form.payout_name, form.payout_upi, form.payout_account, form.payout_ifsc, form.pan, form.gstin,
+    form.pickup_address, form.pickup_pin, req.shop.id);
+  res.json({ ok: true, payout: form, message: 'Your payout details were saved.' });
+});
+
+// The "Sell with us" page: the default commission, the early-bird offer (with how many places are left), when
+// sellers are paid, and a worked example with the real default rate.
 router.get('/api/sell-info', async (req, res) => {
   const setting = async (key) => Number((await db.get('SELECT value FROM settings WHERE key = ?', key)).value);
   const slots = await setting('early_bird_slots');
   const taken = (await db.get('SELECT COUNT(*) AS n FROM sellers WHERE early_bird = 1')).n;
+  const defaultBps = await setting('default_commission_bps');
   res.json({
-    default_commission_bps: await setting('default_commission_bps'),
+    hero_photo_url: await sellHeroPhoto(),
+    payout_schedule: PAYOUT_SCHEDULE,
+    example: payoutExample(defaultBps),
+    default_commission_bps: defaultBps,
     early_bird: slots > 0 ? {
       slots, places_left: Math.max(slots - taken, 0), rate_bps: await setting('early_bird_bps'), days: await setting('early_bird_days'),
     } : null,
@@ -116,6 +145,91 @@ router.get('/api/sell-info', async (req, res) => {
 });
 
 // ---------- Helpers ----------
+
+// When sellers are paid, in the words shown on /sell and on the Earnings page.
+const PAYOUT_SCHEDULE = 'Paid every Monday for orders delivered the week before, minus the commission.';
+const EXAMPLE_ORDER = rupees(1000); // the worked example: a ₹1,000 order
+
+// A worked example with a real rate (paise): { order: 100000, rate_bps: 1000, commission: 10000, to_you: 90000 }.
+function payoutExample(rateBps) {
+  const commission = commissionFor(EXAMPLE_ORDER, rateBps);
+  return { order: EXAMPLE_ORDER, rate_bps: rateBps, commission, to_you: EXAMPLE_ORDER - commission };
+}
+
+// The photo at the top of /sell: a product photo from a sample maker shop customers can see (Mithila Rang first), else
+// any category tile photo. Null when there is none.
+async function sellHeroPhoto() {
+  const product = await db.get(`
+    SELECT products.photo FROM products JOIN sellers ON sellers.id = products.seller_id
+    WHERE sellers.status = 'active' AND products.active = 1 AND products.deleted = 0 AND products.hidden = 0
+      AND products.photo IS NOT NULL AND products.photo <> ''
+    ORDER BY (sellers.slug = 'mithila-rang') DESC, products.id LIMIT 1`);
+  if (product) return photoUrl(product.photo);
+  const category = await db.get("SELECT photo FROM categories WHERE photo IS NOT NULL AND photo <> '' ORDER BY id LIMIT 1");
+  return category ? photoUrl(category.photo) : null;
+}
+
+// The payout detail columns (seller and admin only; never in any customer answer).
+const PAYOUT_COLUMNS = 'sellers.payout_name, sellers.payout_upi, sellers.payout_account, sellers.payout_ifsc, sellers.pan, '
+  + 'sellers.gstin, sellers.pickup_address, sellers.pickup_pin';
+
+// The formats the server accepts (the same as the banks and the tax office use).
+const PAYOUT_FORMATS = {
+  ifsc: /^[A-Z]{4}0[A-Z0-9]{6}$/,
+  pan: /^[A-Z]{5}[0-9]{4}[A-Z]$/,
+  gstin: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/,
+  upi: /^[\w.-]{2,}@[a-zA-Z]{2,}$/,
+  account: /^\d{9,18}$/,
+  pin: /^[1-9]\d{5}$/,
+};
+
+// Checks the payout details form and returns clean values. Every problem is listed at once, so the seller can fix
+// them all in one go.
+function readPayoutDetails(body) {
+  const text = (value) => auth.cleanText(value).replace(/\s+/g, ' ');
+  const upper = (value) => text(value).replace(/\s/g, '').toUpperCase();
+  const form = {
+    payout_name: text(body.payout_name),
+    payout_upi: text(body.payout_upi).replace(/\s/g, ''),
+    payout_account: text(body.payout_account).replace(/[\s-]/g, ''),
+    payout_ifsc: upper(body.payout_ifsc),
+    pan: upper(body.pan),
+    gstin: upper(body.gstin),
+    pickup_address: text(body.pickup_address),
+    pickup_pin: text(body.pickup_pin).replace(/\s/g, ''),
+  };
+  const problems = [];
+  if (form.payout_name.length < 2 || form.payout_name.length > 60) problems.push('Account holder name must be 2 to 60 characters.');
+  if (!form.payout_upi && !form.payout_account) problems.push('Give a UPI ID, or a bank account number with its IFSC.');
+  if (form.payout_upi && (form.payout_upi.length > 60 || !PAYOUT_FORMATS.upi.test(form.payout_upi))) problems.push('UPI ID must look like name@bank.');
+  if (form.payout_account && !PAYOUT_FORMATS.account.test(form.payout_account)) problems.push('Bank account number must be 9 to 18 digits.');
+  if (form.payout_account && !PAYOUT_FORMATS.ifsc.test(form.payout_ifsc)) problems.push('IFSC must be 11 characters, like SBIN0001234.');
+  if (!form.payout_account && form.payout_ifsc) problems.push('Add the bank account number for this IFSC, or leave IFSC empty.');
+  if (!PAYOUT_FORMATS.pan.test(form.pan)) problems.push('PAN must be 10 characters, like ABCDE1234F.');
+  if (form.gstin && !PAYOUT_FORMATS.gstin.test(form.gstin)) problems.push('GSTIN must be 15 characters, like 22ABCDE1234F1Z5, or empty.');
+  if (form.pickup_address.length < 10 || form.pickup_address.length > 300) problems.push('Pickup address must be 10 to 300 characters.');
+  if (!PAYOUT_FORMATS.pin.test(form.pickup_pin)) problems.push('PIN code must be 6 digits and not start with 0, like 302001.');
+  if (problems.length) throw new HttpError(400, problems.join(' '));
+  return form;
+}
+
+// "ending 1234" for a bank account number: the admin sees only the last 4 digits.
+function maskAccount(account) {
+  return account ? 'ending ' + account.slice(-4) : '';
+}
+
+// A shop row for the admin, with its payout details grouped and the account number masked.
+function withMaskedPayoutDetails(row) {
+  const { payout_name, payout_upi, payout_account, payout_ifsc, pan, gstin, pickup_address, pickup_pin, ...shop } = row;
+  const filled = Boolean(payout_name && (payout_upi || payout_account) && pan && pickup_pin);
+  return {
+    ...shop,
+    payout_details: filled ? {
+      name: payout_name, upi: payout_upi, account: maskAccount(payout_account), ifsc: payout_ifsc,
+      pan, gstin, pickup_address, pickup_pin,
+    } : null,
+  };
+}
 
 // Checks the sign-up form and returns the cleaned values. Throws a plain message for the first problem.
 function readSignupForm(body) {
@@ -192,7 +306,7 @@ function readShopSettings(body) {
   const freeText = String(body.free_shipping_over ?? '').trim();
   const freeShippingOver = freeText === '' ? null : paiseFromRupeesText(freeText);
   if (freeText !== '' && (freeShippingOver === null || freeShippingOver > MOST_SHIPPING * 10)) {
-    throw new HttpError(400, 'Free shipping above must be in rupees, like 499, or empty for never.');
+    throw new HttpError(400, 'Free shipping limit must be in rupees, like 499, or empty for never.');
   }
   const wrapText = String(body.gift_wrap_price ?? '0').trim() || '0';
   const giftWrapPrice = paiseFromRupeesText(wrapText);
@@ -229,3 +343,7 @@ async function countShopsByStatus() {
 }
 
 module.exports = router;
+module.exports.PAYOUT_COLUMNS = PAYOUT_COLUMNS;
+module.exports.withMaskedPayoutDetails = withMaskedPayoutDetails;
+module.exports.PAYOUT_SCHEDULE = PAYOUT_SCHEDULE;
+module.exports.payoutExample = payoutExample;

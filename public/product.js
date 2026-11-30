@@ -1,6 +1,7 @@
-// product.js - one product's page (/product/<id>-<name>): the photo, the maker ("Shop · City") and its rating, the
+// product.js - one product's page (/product/<id>-<name>): the photo (and its extra photos as thumbnails), the maker ("Shop · City") and its rating, the
 // name, the price (a RollingNumber), the stock in words, the quantity, the kit's Add to bag (the ONLY accent on this
-// page), the heart, the shipping, a delivery estimate and the return window, the description, the reviews,
+// page), the heart, the shipping, a delivery estimate and the return window, the description, the details list
+// (material, size, care; for food: ingredients, shelf life, the veg mark and the FSSAI licence), the reviews,
 // "More from this shop", "Similar products" and "Report this listing".
 // A product that is switched off, deleted, hidden, or from a shop that is not open shows "This product is not available".
 
@@ -21,9 +22,7 @@ async function loadProduct() {
 // Fills the page.
 function showProduct(data) {
   const { product, shop, delivery, reviews, more_from_shop: more, similar } = data;
-  const photo = document.getElementById('product-photo');
-  photo.src = product.photo_url || placeholderArt(product.id);
-  photo.alt = product.name;
+  showGallery(product, data.photos || []);
   mountKit(document.getElementById('product-heart'), IK.WishlistHeart, {
     onMedia: true, defaultPressed: readWishlist().includes(product.id),
     onChange: (saved) => setWishlisted(product.id, saved), label: 'Save ' + product.name,
@@ -47,11 +46,95 @@ function showProduct(data) {
   showFacts(shop, delivery);
   document.getElementById('arrives-christmas').classList.toggle('hidden', !data.arrives_before_christmas);
   document.getElementById('product-description').textContent = product.description || 'No description yet.';
+  showDetails(data.details || {});
   showReviews(product, reviews);
   showRelated('more', more);
   showRelated('similar', similar);
   setUpReport(product);
   document.getElementById('product').classList.remove('hidden');
+}
+
+// ---------- Photos and details ----------
+
+// The main photo and, when the seller added more, a row of thumbnails under it. Each thumbnail is a button (Tab to it,
+// Enter or Space shows it; the left and right arrow keys move between them). The big photo's text label says which one
+// it is: "Cotton Stole, photo 2 of 3" (the first one is just the product's name).
+function showGallery(product, extraPhotos) {
+  const urls = [product.photo_url || placeholderArt(product.id), ...extraPhotos];
+  const thumbs = document.getElementById('product-thumbs');
+  const buttons = urls.map((url, index) => {
+    const button = make('button', 'gallery-thumb');
+    button.type = 'button';
+    const picture = make('img');
+    picture.src = url;
+    picture.alt = photoLabel(product.name, index, urls.length);
+    picture.loading = 'lazy';
+    button.append(picture);
+    button.addEventListener('click', () => showPhoto(product.name, urls, index, buttons));
+    button.addEventListener('keydown', (event) => moveBetweenThumbs(event, index, buttons));
+    return button;
+  });
+  thumbs.replaceChildren(...buttons.map((button) => {
+    const item = make('li');
+    item.append(button);
+    return item;
+  }));
+  thumbs.classList.toggle('hidden', urls.length < 2);
+  showPhoto(product.name, urls, 0, buttons);
+}
+
+// "Cotton Stole" for the first photo, "Cotton Stole, photo 2 of 3" for the others.
+function photoLabel(name, index, count) {
+  return index === 0 ? name : `${name}, photo ${index + 1} of ${count}`;
+}
+
+// Shows one photo big and marks its thumbnail as the one showing.
+function showPhoto(name, urls, index, buttons) {
+  const photo = document.getElementById('product-photo');
+  photo.src = urls[index];
+  photo.alt = photoLabel(name, index, urls.length);
+  buttons.forEach((button, at) => button.setAttribute('aria-pressed', String(at === index)));
+}
+
+// Left and right arrows (and Home, End) move the focus between the thumbnails.
+function moveBetweenThumbs(event, index, buttons) {
+  const moves = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: buttons.length - 1 };
+  if (!(event.key in moves)) return;
+  event.preventDefault();
+  const next = (moves[event.key] + buttons.length) % buttons.length;
+  buttons[next].focus();
+  buttons[next].click();
+}
+
+// The seller's details as a list of "label: value". Food shows "Diet: Vegetarian" with the green-square veg mark
+// (drawn as inline SVG; the word is always there too).
+function showDetails(details) {
+  const list = document.getElementById('product-details');
+  const rows = Object.entries(details).map(([label, value]) => {
+    const row = make('div', 'details-row');
+    const description = make('dd');
+    if (label === 'Diet' && /^vegetarian$/i.test(value)) description.append(vegMark());
+    description.append(document.createTextNode(value));
+    row.append(make('dt', '', label), description);
+    return row;
+  });
+  list.replaceChildren(...rows);
+  document.getElementById('details-section').classList.toggle('hidden', rows.length === 0);
+}
+
+// The vegetarian mark: a filled dot inside a square, as on Indian food packs. Decorative: the word says it.
+function vegMark() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('class', 'veg-mark');
+  svg.setAttribute('aria-hidden', 'true');
+  const square = document.createElementNS(ns, 'rect');
+  for (const [name, value] of [['x', '1'], ['y', '1'], ['width', '14'], ['height', '14'], ['rx', '1.5'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '1.6']]) square.setAttribute(name, value);
+  const dot = document.createElementNS(ns, 'circle');
+  for (const [name, value] of [['cx', '8'], ['cy', '8'], ['r', '3.6'], ['fill', 'currentColor']]) dot.setAttribute(name, value);
+  svg.append(square, dot);
+  return svg;
 }
 
 // The kit's size picker. Each product is sold in one size: its size label (like "250 g"), or "One size".
@@ -93,7 +176,7 @@ function showBuyRow(product) {
 function showFacts(shop, delivery) {
   const shipping = shop.shipping_fee === 0 ? 'Free shipping from this shop'
     : shop.free_shipping_over === null ? `Shipping ${formatMoney(shop.shipping_fee)} from this shop`
-    : `Shipping ${formatMoney(shop.shipping_fee)}, free when this shop's items come to more than ${formatMoney(shop.free_shipping_over)}`;
+    : `Shipping ${formatMoney(shop.shipping_fee)}, free delivery on ${formatMoney(shop.free_shipping_over)} or more from this shop`;
   const arrives = `Arrives in ${delivery.from_days} to ${delivery.to_days} days (the shop sends it within ${shop.dispatch_days} day${shop.dispatch_days === 1 ? '' : 's'})`;
   const returns = shop.return_days === 0 ? 'This shop does not take returns' : `Returns within ${shop.return_days} days of delivery`;
   document.getElementById('product-facts').replaceChildren(...[shipping, arrives, returns].map((fact) => make('li', '', fact)));

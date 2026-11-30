@@ -12,8 +12,18 @@ async function loadReviews() {
     document.getElementById('review-list').replaceChildren(...data.reviews.map(reviewCard));
     document.getElementById('no-reviews').classList.toggle('hidden', data.reviews.length > 0);
   } catch (error) {
-    if (!goToLoginIfNeeded(error)) showLoadProblem(reviewsMessage, error);
+    if (goToLoginIfNeeded(error)) return;
+    if (error.status === 403 && /waiting for approval/i.test(error.message)) return showNoReviewsYet();
+    showLoadProblem(reviewsMessage, error);
   }
+}
+
+// A pending shop has no reviews yet: a calm empty state, not an error.
+function showNoReviewsYet() {
+  clearLoadProblem(reviewsMessage);
+  const empty = document.getElementById('no-reviews');
+  empty.textContent = 'No reviews yet. Buyers can review your products after their orders are delivered, once your shop is approved.';
+  empty.classList.remove('hidden');
 }
 
 function reviewCard(review) {

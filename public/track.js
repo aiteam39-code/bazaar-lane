@@ -92,8 +92,11 @@ function partBox(part) {
 }
 
 // The kit's OrderTracker for one part. A rejected or cancelled part shows no tracker, just its status and reason.
+// While it is on its way the big line says "Arriving 5–8 Dec" (the kit's own "Arriving by" is hidden by has-eta).
 function trackerFor(part) {
   const slot = make('div', 'tracker-slot');
+  const showEta = part.status !== 'delivered' && part.status !== 'pending_payment';
+  slot.classList.toggle('has-eta', showEta);
   if (part.status === 'rejected' || part.status === 'cancelled') return slot;
   const timeOf = (status) => {
     const step = part.history.find((h) => h.status === status);
@@ -103,7 +106,7 @@ function trackerFor(part) {
   mountKit(slot, IK.OrderTracker, {
     steps: TRACK_STEPS.map((status) => ({ label: ORDER_STATUS_WORDS[status], time: timeOf(status) })),
     current,
-    eta: part.status === 'delivered' || part.status === 'pending_payment' ? undefined : etaWindow(part),
+    eta: showEta ? 'Arriving ' + etaWindow(part) : undefined,
     status: statusSentence(part),
     meta: `${part.items.reduce((sum, item) => sum + item.quantity, 0)} item${part.items.length === 1 && part.items[0].quantity === 1 ? '' : 's'}`,
   });
@@ -126,16 +129,18 @@ function statusSentence(part) {
   return sentences[part.status] || ORDER_STATUS_WORDS[part.status];
 }
 
-// "24 to 27 Nov": the order date plus the shop's dispatch days and 2 to 5 days of travel.
+// "5–8 Dec" (one month) or "30 Nov–3 Dec" (two months): the order date plus the shop's dispatch days and 2 to 5 days
+// of travel. The dash is an en dash; the month is written once when both days are in it.
 function etaWindow(part) {
   const placed = new Date(part.history[0] ? part.history[0].at : Date.now());
   const day = (days) => new Date(placed.getTime() + days * 86400000);
   const from = day(part.delivery.from_days);
   const to = day(part.delivery.to_days);
-  const month = (date) => date.toLocaleString('en-IN', { month: 'short' });
-  return from.getMonth() === to.getMonth()
-    ? `${from.getDate()} to ${to.getDate()} ${month(to)}`
-    : `${from.getDate()} ${month(from)} to ${to.getDate()} ${month(to)}`;
+  const month = (date) => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getMonth()];
+  const sameMonth = from.getMonth() === to.getMonth() && from.getFullYear() === to.getFullYear();
+  return sameMonth
+    ? `${from.getDate()}\u2013${to.getDate()} ${month(to)}`
+    : `${from.getDate()} ${month(from)}\u2013${to.getDate()} ${month(to)}`;
 }
 
 // Help with this order: the open request (with the shop's reply and the outcome), or the button to ask for help.

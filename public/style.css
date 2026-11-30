@@ -284,8 +284,9 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
 .tracker-slot:empty { display: none; }
 
 /* ---------- Header of customer pages ----------
-   Stays on top while scrolling: name and delivery line, big round search, Log in and the bag with its count and total;
-   under them Categories, Sell on Bazaar Lane and My orders. On a phone the search sits under the name. */
+   Stays on top while scrolling: name and delivery line, big round search and the bag with its item count; beside them
+   Categories, Sell on Bazaar Lane, My orders and Menu. On a phone: two short rows (name, Menu and bag; then the search),
+   the categories and My orders live in Menu. */
 .site-header { background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--line); }
 .site-header[data-customer-header] { position: sticky; top: 0; z-index: 30; }
 .site-header .bar {
@@ -298,20 +299,19 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
 .header-links { margin-left: auto; display: flex; gap: var(--space-2) var(--space-3); align-items: center; flex-wrap: wrap; }
 .header-links button { min-height: 36px; padding: var(--space-2) var(--space-3); background: var(--canvas); color: var(--ink); }
 .header-links button:hover { background: var(--surface-sunk); box-shadow: none; }
-.site-header .shop-bar { max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand right" "search search" "links links";
+.site-header .shop-bar { max-width: 1120px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand links right" "search search search";
   gap: var(--space-2) var(--space-3); align-items: center; padding-top: var(--space-2); padding-bottom: var(--space-2); }
 .brand-box { grid-area: brand; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.shop-bar .header-search { grid-area: search; display: flex; gap: var(--space-2); }
-.shop-bar .header-search input { flex: 1; min-width: 0; min-height: 48px; border-radius: var(--radius-sm); padding-left: var(--space-4);
+.shop-bar .header-search { grid-area: search; display: flex; gap: var(--space-2); position: relative; }
+.shop-bar .header-search input { flex: 1; min-width: 0; min-height: 44px; border-radius: var(--radius-sm); padding-left: var(--space-4);
   background: var(--surface-sunk); border-color: var(--line-strong); }
-.shop-bar .header-search button { min-height: 48px; }
+.shop-bar .header-search button { min-height: 44px; }
 .header-right { grid-area: right; display: flex; align-items: center; gap: var(--space-2); }
-.shop-bar .header-links { grid-area: links; margin-left: 0; justify-self: start; gap: 0 var(--space-4); font: var(--text-type-label); }
-.header-links a, .login-link { color: var(--ink); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
-.header-links a:hover, .login-link:hover { text-decoration: underline; }
-.login-link { font: var(--text-type-label); padding: 0 var(--space-2); }
-.sell-link { display: none; }
-.delivery-line { position: relative; font: var(--text-type-caption); }
+.shop-bar .header-links { grid-area: links; margin-left: 0; justify-self: end; gap: 0 var(--space-4); font: var(--text-type-label); }
+.header-links a { color: var(--ink); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+.header-links a:hover { text-decoration: underline; }
+.sell-link, .orders-link, .shop-bar .category-menu { display: none; }
+.delivery-line { position: relative; font: var(--text-type-caption); margin: 0; min-height: 1.4em; }
 .delivery-line summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; gap: 0 var(--space-2); align-items: center; min-height: 24px; }
 .delivery-line summary::-webkit-details-marker { display: none; }
 .delivery-days { font: var(--text-type-label); }
@@ -341,17 +341,19 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
   list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 .category-menu-list a { display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); min-height: 0; }
 .category-menu-list a:hover { background: var(--surface-sunk); text-decoration: none; }
-/* On a phone, once the customer scrolls down, the header keeps only the name, the bag and the search. */
+/* On a phone, once the customer scrolls down, the header drops its delivery line (name, Menu, bag and search stay). */
 @media (max-width: 899px) {
-  .site-header.is-compact .header-links, .site-header.is-compact .delivery-line { display: none; }
+  .site-header.is-compact .delivery-line { display: none; }
 }
 @media (max-width: 420px) {
-  .login-link { padding: 0 var(--space-1); }
   .bag-link { padding: 0 var(--space-2); }
+  .menu-button { padding: var(--space-2) var(--space-3); }
 }
 @media (min-width: 900px) {
   .site-header .shop-bar { grid-template-columns: auto minmax(260px, 1fr) auto; grid-template-areas: "brand search right" "links links links"; gap: var(--space-2) var(--space-5); }
-  .sell-link { display: inline-flex; }
+  .shop-bar .header-links { justify-self: start; }
+  .sell-link, .orders-link { display: inline-flex; }
+  .shop-bar .category-menu { display: block; }
 }
 
 /* ---------- The staff header: the name, Seller or Admin, the pages and Log out ----------
@@ -784,3 +786,128 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
 .side-menu .footer-extras { grid-template-columns: 1fr; }
 .side-menu .footer-extras > * { width: 100%; max-width: none; margin: 0; }
 .side-menu .footer-extras button { justify-self: start; }
+
+/* ---------- Listings team: category and shop pages show a product grid first (category.js, store.js) ----------
+   The filters fold into "Filter and sort" on a phone or tablet, so the products come first; from 900px they start open beside the grid. */
+.filter-box > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: var(--space-2);
+  font: var(--text-type-label); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-pill);
+  padding: 0 var(--space-4); background: var(--surface); width: max-content; max-width: 100%; }
+.filter-box[open] > summary { margin-bottom: var(--space-3); }
+#category .chip-strip, #shop .chips { margin-bottom: var(--space-3); }
+
+/* ---------- Buying team: checkout field errors, the address in parts, My orders badges, bag limits, tracking dates ---------- */
+.field-error { margin: var(--space-1) 0 0; font: var(--text-type-caption); color: var(--danger); }
+.field-error:empty { display: none; }
+input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
+.address-fields .address-row { display: grid; grid-template-columns: 1fr; gap: 0 var(--space-3); }
+@media (min-width: 640px) { .address-fields .address-row { grid-template-columns: 2fr 2fr 1fr; } }
+.qty-limit { margin: var(--space-1) 0 0; flex-basis: 100%; text-align: right; }
+.tracker-slot.has-eta .ik-track-kicker { display: none; }
+.my-order .card-top h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.my-order.is-stopped { background: var(--surface-sunk); color: var(--ink-muted); }
+.my-order.is-stopped .price { color: var(--ink-muted); text-decoration: line-through; }
+.order-state-waiting { background: var(--accent-soft); color: var(--accent-ink); }
+.order-state-failed { background: var(--danger-soft); color: var(--danger); }
+.order-state-cancelled, .order-state-unknown { background: var(--surface); color: var(--ink-muted); border: 1px solid var(--line); }
+.order-state-paid, .order-state-delivered { background: var(--success-soft); color: var(--success); }
+.order-state-active { background: var(--surface-sunk); color: var(--ink); }
+
+/* ---------- Shell team (demo fixes): search suggestions, the four-column footer, picture sizes ---------- */
+/* Search suggestions under the header search box (a listbox; the option the arrow keys are on is marked). */
+.suggest-list { position: absolute; z-index: 45; top: calc(100% + var(--space-1)); left: 0; right: 0; margin: 0; padding: var(--space-1); list-style: none;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-float); }
+.suggest-option { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
+.suggest-option:hover, .suggest-option[aria-selected="true"] { background: var(--surface-sunk); }
+.suggest-option[aria-selected="true"] { outline: 2px solid var(--focus); outline-offset: -2px; }
+.suggest-photo { width: 32px; height: 32px; object-fit: cover; border-radius: var(--radius-sm); flex: 0 0 auto; }
+.suggest-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-type-body); color: var(--ink); }
+.suggest-kind { font: var(--text-type-caption); color: var(--ink-muted); }
+.site-header .suggest-list a, .site-header .suggest-option { color: var(--ink); }
+
+/* The footer: Shop, Sell, Help and Company (2 columns on a phone, 4 on a laptop), then the support email and the year. */
+.site-footer { display: block; }
+.footer-columns { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-4); }
+.footer-column ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.footer-column a { display: flex; align-items: center; min-height: 44px; color: var(--ink-muted); font: var(--text-type-body); overflow-wrap: anywhere; }
+.footer-column a:hover { color: var(--ink); }
+.footer-column .footer-title { color: var(--ink); }
+.footer-contact { max-width: 1120px; margin: var(--space-5) auto var(--space-2); text-align: center; font: var(--text-type-body); }
+.footer-contact a { color: var(--ink); }
+@media (min-width: 800px) { .footer-columns { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* Pictures now carry their size (width and height) for a calm first paint: these keep their shape from the CSS. */
+.banner-pictures img, .promo-photo { height: auto; }
+/* On a phone the header row is only the name, Menu and the bag: Categories, Sell and My orders live inside Menu. */
+@media (max-width: 899px) {
+  .shop-bar .header-links .sell-link, .shop-bar .header-links .orders-link, .shop-bar .header-links .category-menu { display: none; }
+}
+.shop-bar .brand { white-space: nowrap; }
+/* Menu in the header keeps the 44px tap size (the older .header-links button rule is smaller). */
+.site-header .header-links .menu-button { min-height: 44px; background: transparent; color: inherit; }
+
+
+/* ---------- Sellers team: seller pages, sign-up, /sell, and payout details (item 17 to 20) ----------
+   Staff pages wear the storefront's colours: kit.js loads the season's colour tokens (never its decorations or script)
+   and marks the page with data-staff. In a season, the staff header is the same deep band as the customer header. */
+/* The staff header takes the same band as the customer header from the season file (winter.css), so both match in light and night. */
+/* No season decorations on staff pages: only the colours come along. */
+html[data-staff][data-season] .site-header::before, html[data-staff][data-season] .site-header::after,
+html[data-staff][data-season] .site-header .brand::before, html[data-staff][data-season] main h2::after,
+html[data-staff][data-season] .ik-card::before { content: none !important; display: none !important; }
+
+/* A calm information note (not an error): for example "Your shop is waiting for approval". */
+.message.info { background: var(--surface-sunk); color: var(--ink); border-left: 4px solid var(--line-strong); font: var(--text-type-body); }
+.empty-state { text-align: center; padding: var(--space-6) var(--space-4); }
+.empty-state p { margin-left: auto; margin-right: auto; max-width: 52ch; }
+.button-row { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: center; }
+
+/* The admin's view of a shop's payout details (bank account masked to its last 4 digits). */
+.payout-details { margin: var(--space-2) 0; }
+.payout-details summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font: var(--text-type-label); }
+.payout-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: 0; font: var(--text-type-body); }
+.payout-list dt { color: var(--ink-muted); }
+.payout-list dd { margin: 0; overflow-wrap: anywhere; }
+
+/* /sell: a hero with a photo, the worked example, three steps with icons, a quote, and Start selling again at the end. */
+main.sell-main { max-width: 1000px; }
+.sell-hero { display: grid; grid-template-columns: 1fr; gap: var(--space-5); align-items: center; padding: var(--space-4) 0 var(--space-5); }
+.sell-hero h1 { margin-top: 0; max-width: 20ch; }
+.sell-hero-photo { width: 100%; max-width: 420px; height: auto; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--radius-lg); box-shadow: var(--shadow-card); justify-self: center; }
+@media (min-width: 760px) { .sell-hero { grid-template-columns: 1.2fr 1fr; } }
+.sell-example { list-style: none; padding: 0; margin: var(--space-4) 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.sell-example li { display: grid; gap: var(--space-1); }
+.sell-example-value { font: var(--text-type-kpi); font-variant-numeric: tabular-nums; }
+.sell-example-arrow { width: 24px; height: 24px; color: var(--ink-muted); }
+.sell-example-arrow svg { width: 24px; height: 24px; display: block; }
+.sell-steps { list-style: none; padding: 0; margin: var(--space-3) 0 var(--space-5); display: grid; grid-template-columns: 1fr; gap: var(--space-3); }
+.sell-steps .card { margin: 0; }
+.sell-steps h3 { margin: var(--space-2) 0 var(--space-1); }
+.sell-steps p { margin: 0; }
+@media (min-width: 760px) { .sell-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.sell-step-icon { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent-ink); }
+.sell-step-icon svg { width: 24px; height: 24px; }
+.sell-quote { margin-left: 0; margin-right: 0; }
+.sell-quote blockquote { margin: 0 0 var(--space-3); font: var(--text-type-title); }
+.sell-quote blockquote p { margin: 0; }
+.sell-quote figcaption { font: var(--text-type-label); }
+.sell-end { text-align: center; }
+.sell-end a.button { color: var(--on-inverse); }
+/* A pending shop is not a problem: its status card has a calm border. */
+.status-card.status-pending { border-color: var(--line-strong); }
+
+/* Catalogue team: the product page's extra photos (thumbnails under the big photo) and its details list. */
+.gallery-thumbs { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0; margin: var(--space-2) 0 0; }
+.gallery-thumb { padding: 0; width: 56px; height: 70px; border: 2px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; cursor: pointer; min-height: 0; }
+.gallery-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery-thumb[aria-pressed="true"] { border-color: var(--ink); }
+.details-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: 0; font: var(--text-type-body); }
+.details-row { display: contents; }
+.details-list dt { color: var(--ink-muted); }
+.details-list dd { margin: 0; overflow-wrap: anywhere; }
+.veg-mark { width: 16px; height: 16px; vertical-align: -3px; margin-right: var(--space-1); color: var(--success); }
+@media (max-width: 420px) { .details-list { grid-template-columns: 1fr; } .details-list dd { margin-bottom: var(--space-2); } }
+/* Catalogue team: the seller's Details and photos page. */
+.extra-photo-list { list-style: none; padding: 0; margin: var(--space-3) 0; display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.extra-photo { display: grid; gap: var(--space-2); justify-items: start; }
+.detail-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
+@media (max-width: 520px) { .detail-row { grid-template-columns: 1fr; padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); } }

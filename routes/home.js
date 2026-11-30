@@ -5,7 +5,7 @@
 const express = require('express');
 const { db, photoUrl } = require('../db');
 const auth = require('../auth');
-const { slugify } = require('../pages');
+const { slugify, MARKETPLACE_NAME } = require('../pages');
 const { productAddress } = require('./storefront');
 const { readPhotoBody, savePhoto, removeOldPhoto } = require('../photos');
 
@@ -30,9 +30,12 @@ router.get('/api/home', async (req, res) => {
   });
 });
 
-// What every page's header needs: the real delivery range and the words the search box rotates through.
+// Everything every page's header (and footer) needs, in ONE answer the browser keeps for a few minutes: the marketplace
+// name, the real delivery range, the words the search box rotates through, and the categories that have products to buy
+// (for the Categories menu and the footer).
 router.get('/api/header', async (req, res) => {
-  res.json({ delivery: await deliveryRange(), search_words: await searchWords() });
+  const categories = (await categoryTiles()).map(({ id, name, slug, product_count: productCount }) => ({ id, name, slug, product_count: productCount }));
+  res.json({ name: MARKETPLACE_NAME, delivery: await deliveryRange(), search_words: await searchWords(), categories });
 });
 
 // The category rows: offset and limit (1 to 12). Each row is a category that has products that can be bought, with
@@ -44,7 +47,7 @@ router.get('/api/home/rows', async (req, res) => {
   const rows = [];
   for (const tile of tiles.slice(offset, offset + limit)) {
     const products = await db.all(`
-      SELECT products.id, products.name, COALESCE(NULLIF(products.photo, ''), (SELECT cat.photo FROM categories cat WHERE cat.id = products.category_id)) AS photo, products.price, products.size_label, products.giftable,
+      SELECT products.id, products.name, NULLIF(products.photo, '') AS photo, products.price, products.size_label, products.giftable,
              CASE WHEN products.stock BETWEEN 1 AND 5 THEN products.stock END AS few_left,
              sellers.shop_name, sellers.slug AS shop_slug, sellers.city, sellers.dispatch_days
       FROM products JOIN sellers ON sellers.id = products.seller_id
@@ -75,7 +78,7 @@ async function categoryTiles() {
        ORDER BY products.photo IS NULL, products.created_at DESC LIMIT 1) AS cover_product_id,
       (SELECT products.photo FROM products JOIN sellers ON sellers.id = products.seller_id WHERE products.category_id = categories.id AND ${BUYABLE}
        ORDER BY products.photo IS NULL, products.created_at DESC LIMIT 1) AS cover_photo
-    FROM categories ORDER BY categories.name COLLATE NOCASE`);
+    FROM categories WHERE categories.merged_into IS NULL ORDER BY categories.name COLLATE NOCASE`);
   return categories
     .filter((category) => category.product_count > 0)
     .map((category) => ({
@@ -169,7 +172,7 @@ async function checkLink(link) {
   if (!/^\/[a-z0-9\-/?=&.%]*$/i.test(link) || link.startsWith('//') || link.length > 120) throw bad();
   const category = /^\/category\/([a-z0-9-]+)$/.exec(link);
   if (category) {
-    const exists = (await db.all('SELECT name FROM categories')).some((row) => slugify(row.name) === category[1]);
+    const exists = (await db.all('SELECT name FROM categories WHERE merged_into IS NULL')).some((row) => slugify(row.name) === category[1]);
     if (!exists) throw new HttpError(400, 'That category does not exist.');
     return;
   }

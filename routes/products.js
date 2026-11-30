@@ -22,9 +22,13 @@ const PRODUCT_FIELDS = `
 
 // ---------- Seller: their own products ----------
 
+// Who may change products: an open shop, and a pending shop getting its drafts ready. A pending shop's products are
+// never shown to customers or sold (every customer list and the bag need an active shop); they go live on approval.
+const CAN_CHANGE_PRODUCTS = ['active', 'pending'];
+
 // The seller's own products (deleted ones are left out), the categories for the form, and how many are LOW.
-// A suspended shop can still look at its products, but cannot change them.
-router.get('/api/seller/products', auth.requireSeller('active', 'suspended'), async (req, res) => {
+// A suspended shop can still look at its products, but cannot change them. A pending shop sees its drafts.
+router.get('/api/seller/products', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
   const rows = await db.all(`
     SELECT ${PRODUCT_FIELDS}
     FROM products JOIN categories ON categories.id = products.category_id
@@ -39,8 +43,8 @@ router.get('/api/seller/products', auth.requireSeller('active', 'suspended'), as
   });
 });
 
-// Add a product. It starts on sale. The price is typed in rupees and saved as paise.
-router.post('/api/seller/products', auth.requireSeller('active'), async (req, res) => {
+// Add a product. It starts on sale (for a pending shop: a draft, on sale once the shop is approved). The price is typed in rupees and saved as paise.
+router.post('/api/seller/products', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const body = req.body || {};
   const form = await readProductForm(body);
   const stock = auth.readWholeNumber(body.stock, 'Stock', 0, MAX_STOCK);
@@ -52,7 +56,7 @@ router.post('/api/seller/products', auth.requireSeller('active'), async (req, re
 });
 
 // Edit a product: name, category, price, description and low-stock level. Stock only changes with + and -.
-router.put('/api/seller/products/:id', auth.requireSeller('active'), async (req, res) => {
+router.put('/api/seller/products/:id', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const form = await readProductForm(req.body || {});
   await db.run(`
@@ -63,7 +67,7 @@ router.put('/api/seller/products/:id', auth.requireSeller('active'), async (req,
 });
 
 // Stock +: adds the amount (1 to 1,00,000). The stock can be at most 10,00,000.
-router.post('/api/seller/products/:id/stock/add', auth.requireSeller('active'), async (req, res) => {
+router.post('/api/seller/products/:id/stock/add', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const amount = auth.readWholeNumber((req.body || {}).amount, 'Amount', 1, MAX_STOCK_CHANGE);
   const row = await db.get(`
@@ -80,7 +84,7 @@ router.post('/api/seller/products/:id/stock/add', auth.requireSeller('active'), 
 
 // Stock -: takes the amount away. Refused if that would go below 0. The database update checks it too (stock >= amount),
 // so two clicks at the same moment can never take the stock below 0.
-router.post('/api/seller/products/:id/stock/remove', auth.requireSeller('active'), async (req, res) => {
+router.post('/api/seller/products/:id/stock/remove', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const amount = auth.readWholeNumber((req.body || {}).amount, 'Amount', 1, MAX_STOCK_CHANGE);
   const row = await db.get(`
@@ -95,14 +99,14 @@ router.post('/api/seller/products/:id/stock/remove', auth.requireSeller('active'
 });
 
 // Switch off: customers stop seeing the product. It stays in the seller's list.
-router.post('/api/seller/products/:id/switch-off', auth.requireSeller('active'), async (req, res) => {
+router.post('/api/seller/products/:id/switch-off', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   await db.run('UPDATE products SET active = 0 WHERE id = ? AND seller_id = ?', product.id, req.shop.id);
   res.json({ ok: true, message: `${product.name} is switched off. Customers cannot see it.` });
 });
 
 // Switch on again. Not allowed while the admin has hidden the product.
-router.post('/api/seller/products/:id/switch-on', auth.requireSeller('active'), async (req, res) => {
+router.post('/api/seller/products/:id/switch-on', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const result = await db.run('UPDATE products SET active = 1 WHERE id = ? AND seller_id = ? AND hidden = 0',
     product.id, req.shop.id);
@@ -114,7 +118,7 @@ router.post('/api/seller/products/:id/switch-on', auth.requireSeller('active'), 
 
 // Upload a product photo (photos.js: JPEG, PNG or WebP by the first bytes, at most 2 MB, a new random name). A new
 // photo replaces the old one.
-router.post('/api/seller/products/:id/photo', auth.requireSeller('active'), readPhotoBody, async (req, res) => {
+router.post('/api/seller/products/:id/photo', auth.requireSeller(...CAN_CHANGE_PRODUCTS), readPhotoBody, async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const fileName = await savePhoto(req.body);
   await db.run('UPDATE products SET photo = ? WHERE id = ? AND seller_id = ?', fileName, product.id, req.shop.id);
@@ -123,7 +127,7 @@ router.post('/api/seller/products/:id/photo', auth.requireSeller('active'), read
 });
 
 // Delete: the product disappears for good, but it is never erased, so old orders keep its name.
-router.delete('/api/seller/products/:id', auth.requireSeller('active'), async (req, res) => {
+router.delete('/api/seller/products/:id', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   await db.run('UPDATE products SET deleted = 1 WHERE id = ? AND seller_id = ?', product.id, req.shop.id);
   res.json({ ok: true, message: `${product.name} was deleted.` });
@@ -192,7 +196,7 @@ async function readProductForm(body) {
 // The category chosen in the form. 400 if it is missing or not a real category.
 async function readCategoryId(value) {
   const id = auth.readId(typeof value === 'number' ? String(value) : value);
-  const category = id ? await db.get('SELECT id FROM categories WHERE id = ?', id) : null;
+  const category = id ? await db.get('SELECT id FROM categories WHERE id = ? AND merged_into IS NULL', id) : null;
   if (!category) throw new HttpError(400, 'Please choose a category from the list.');
   return category.id;
 }
@@ -221,7 +225,7 @@ function withLowFlag(product) {
 
 // All categories, for the product form.
 async function allCategories() {
-  return db.all('SELECT id, name FROM categories ORDER BY name COLLATE NOCASE');
+  return db.all('SELECT id, name FROM categories WHERE merged_into IS NULL ORDER BY name COLLATE NOCASE'); // merged ones are hidden
 }
 
 // Counts for the admin page: all products (not deleted), hidden ones, and LOW ones across all shops.

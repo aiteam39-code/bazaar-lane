@@ -1,6 +1,7 @@
 /* seasons/winter.css - the Winter look (mid-November to February), loaded ONLY while the Winter season is on.
    It points the kit's colour tokens at a frosty palette (icy canvas, deep winter-blue header, a warm cranberry accent)
-   and draws our own snowflakes (inline SVG). Every text pair is at least 4.5:1. Christmas replaces it in December. */
+   Its ONE decoration is the gentle snow (winter.js) on a canvas BELOW the content. Every text pair is at least 4.5:1.
+   Christmas replaces it in December. */
 
 html[data-season="winter"] {
   --canvas: #f3f7fb;
@@ -18,7 +19,6 @@ html[data-season="winter"] {
   --on-inverse: #ffffff;
   --on-inverse-muted: #c9d9ea;
   --focus: #12355b;
-  --winter-flake: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='90' height='70'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.35' stroke-width='1.3' stroke-linecap='round'%3E%3Cpath d='M18 8v16M10 12l16 8M10 20l16-8'/%3E%3Cpath d='M66 36v12M60 39l12 6M60 45l12-6'/%3E%3Cpath d='M40 50v10M35 52.5l10 5M35 57.5l10-5'/%3E%3C/g%3E%3C/svg%3E");
 }
 html[data-season="winter"][data-theme="night"] {
   --canvas: #0b1624;
@@ -38,16 +38,22 @@ html[data-season="winter"][data-theme="night"] {
   --focus: #eef4fb;
 }
 
-/* The header: a deep winter-blue to teal band with drifting snowflakes drawn in, white words. */
-html[data-season="winter"] .site-header[data-customer-header] {
-  background: var(--winter-flake) 0 0 / 90px 70px repeat, linear-gradient(120deg, #12355b 0%, #1d4f7a 55%, #1f6b78 100%);
+/* The header: a plain deep winter-blue to teal band, white words (no pictures drawn on it). */
+html[data-season="winter"] .site-header[data-customer-header],
+html[data-season="winter"] .site-header[data-staff-header] {
+  background: linear-gradient(120deg, #12355b 0%, #1d4f7a 55%, #1f6b78 100%);
   color: #ffffff;
   border-bottom: 3px solid #9fd3e6;
 }
 html[data-season="winter"] .site-header[data-customer-header] a,
 html[data-season="winter"] .site-header[data-customer-header] summary,
 html[data-season="winter"] .site-header[data-customer-header] .brand,
-html[data-season="winter"] .site-header[data-customer-header] .delivery-line { color: #ffffff; }
+html[data-season="winter"] .site-header[data-customer-header] .delivery-line,
+html[data-season="winter"] .site-header[data-staff-header] a,
+html[data-season="winter"] .site-header[data-staff-header] .brand { color: #ffffff; }
+html[data-season="winter"] .site-header[data-staff-header] { --focus: #ffffff; }
+html[data-season="winter"] .site-header[data-staff-header] .role-tag { color: #d8ecf5; border-color: #d8ecf5; }
+html[data-season="winter"] .site-header[data-staff-header] button.secondary { background: transparent; color: #ffffff; border-color: rgba(255, 255, 255, 0.7); }
 html[data-season="winter"] .site-header[data-customer-header] .header-search input {
   background: rgba(255, 255, 255, 0.96); color: #0f2540; border-color: transparent;
 }
@@ -56,19 +62,15 @@ html[data-season="winter"] .site-header[data-customer-header] .header-search but
 }
 html[data-season="winter"] .site-header[data-customer-header] .bag-link { background: #ffffff; color: #12355b; }
 html[data-season="winter"] .site-header[data-customer-header] .bag-link.is-empty { background: rgba(255, 255, 255, 0.18); color: #ffffff; }
-html[data-season="winter"] .site-header[data-customer-header] .brand::before {
-  content: ''; display: inline-block; width: 20px; height: 20px; margin-right: 6px; vertical-align: -3px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239fd3e6' stroke-width='1.75' stroke-linecap='round'%3E%3Cpath d='M12 2v20M3.5 7l17 10M3.5 17l17-10M9 4l3 2 3-2M9 20l3-2 3 2'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-
 /* The home banner and section headings pick up the cold colours. */
 html[data-season="winter"] .home-banner { background: linear-gradient(135deg, #e4edf6 0%, #d6e8f2 60%, #fbe3e7 100%); }
 html[data-season="winter"][data-theme="night"] .home-banner { background: linear-gradient(135deg, #12223a 0%, #16344a 60%, #3a1820 100%); }
 
-/* The snowfall canvas: over the page, never in the way of a click. */
-.winter-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 50; pointer-events: none; }
+/* The snowfall canvas: fixed BEHIND the page's content (the content sits one layer above it), never takes a click. */
+.winter-snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+html[data-season="winter"] .shop-main, html[data-season="winter"] main, html[data-season="winter"] .site-footer { position: relative; z-index: 1; }
 html[data-season="winter"] .winter-row { margin: var(--space-5) 0; }
-html[data-season="winter"] .snow-switch { display: block; margin: var(--space-3) auto 0; }
+html[data-season="winter"] .site-header[data-customer-header] .menu-button { color: #ffffff; border-color: rgba(255, 255, 255, 0.7); }
 @media (prefers-reduced-motion: reduce) { .winter-snow { display: none; } }
 
 /* The Christmas gift-box tile on the home page: one big card that opens the Christmas shop. */
@@ -82,23 +84,6 @@ html[data-season="winter"] .snow-switch { display: block; margin: var(--space-3)
 .christmas-tile:hover .christmas-tile-photo { transform: translateY(-3px); }
 @media (min-width: 800px) { .christmas-tile { grid-template-columns: 1.2fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .christmas-tile:hover .christmas-tile-photo { transform: none; } }
-
-/* Santa's sleigh: glides across the top of the page, behind nothing important, never takes a click. */
-.winter-santa { position: fixed; top: 96px; left: 0; z-index: 51; pointer-events: none; animation: santa-fly 9s linear forwards; }
-@keyframes santa-fly {
-  from { transform: translate(-180px, 0); }
-  50% { transform: translate(50vw, -18px); }
-  to { transform: translate(calc(100vw + 20px), 6px); }
-}
-@media (prefers-reduced-motion: reduce) { .winter-santa { display: none; } }
-
-/* Baubles hanging under the header, swinging gently; they never take a click. */
-.winter-ornaments { position: absolute; left: 0; right: 0; top: 100%; height: 0; pointer-events: none; }
-.winter-bauble { position: absolute; left: var(--left); top: 0; transform-origin: 13px 0; animation: bauble-swing 3.2s ease-in-out var(--delay) infinite alternate; }
-.winter-bauble svg { display: block; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.25)); }
-@keyframes bauble-swing { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
-@media (prefers-reduced-motion: reduce) { .winter-bauble { animation: none; } }
-@media (max-width: 640px) { .winter-bauble:nth-child(n+6) { display: none; } }
 
 /* A slimmer Christmas card: one compact strip with a small photo. */
 .christmas-tile { grid-template-columns: 1fr auto !important; padding: var(--space-3) var(--space-4); gap: var(--space-3); max-width: 760px; margin-left: auto; margin-right: auto; }

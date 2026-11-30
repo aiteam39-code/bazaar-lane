@@ -10,6 +10,7 @@ const { db, nowIso } = require('../db');
 const auth = require('../auth');
 const mail = require('../mail');
 const { commissionRateWithReason } = require('./checkout');
+const sellers = require('./sellers');
 
 const router = express.Router();
 const { HttpError } = auth;
@@ -46,8 +47,9 @@ async function balanceOf(sellerId) {
 
 // ---------- Seller: Earnings ----------
 
-// Seller: each delivered order (items, shipping, rate, commission, what they earn or owe), their payouts and balance.
-router.get('/api/seller/earnings', auth.requireSeller('active', 'suspended'), async (req, res) => {
+// Seller: each delivered order (items, shipping, rate, commission, what they earn or owe), their payouts and balance,
+// when payouts happen and a worked example with their rate today. A pending shop sees ₹0 and the same explanation.
+router.get('/api/seller/earnings', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
   const bookings = await db.all(`
     SELECT ledger.id, ledger.type, ledger.amount, ledger.note, ledger.created_at, seller_orders.items_total, seller_orders.shipping,
            seller_orders.commission_bps, seller_orders.commission, customer_orders.code, customer_orders.payment_method
@@ -55,11 +57,15 @@ router.get('/api/seller/earnings', auth.requireSeller('active', 'suspended'), as
     LEFT JOIN seller_orders ON seller_orders.id = ledger.seller_order_id
     LEFT JOIN customer_orders ON customer_orders.id = seller_orders.customer_order_id
     WHERE ledger.seller_id = ? ORDER BY ledger.id DESC LIMIT 500`, req.shop.id);
+  const rate = await commissionRateWithReason(req.shop.id);
   res.json({
+    shop_status: req.shop.status,
+    payout_schedule: sellers.PAYOUT_SCHEDULE,
+    example: sellers.payoutExample(rate.bps),
     balance: await balanceOf(req.shop.id),
     orders: bookings.filter((b) => b.type !== 'payout'),
     payouts: bookings.filter((b) => b.type === 'payout').map(({ id, amount, note, created_at }) => ({ id, amount: -amount, note, created_at })),
-    rate: await commissionRateWithReason(req.shop.id),
+    rate,
   });
 });
 
@@ -75,7 +81,7 @@ router.get('/api/admin/commissions', auth.requireRole('admin'), async (req, res)
   }
   res.json({
     default_bps: await setting('default_commission_bps'),
-    categories: await db.all('SELECT id, name, commission_bps FROM categories ORDER BY name COLLATE NOCASE'),
+    categories: await db.all('SELECT id, name, commission_bps FROM categories WHERE merged_into IS NULL ORDER BY name COLLATE NOCASE'),
     shops,
     early_bird: {
       slots: await setting('early_bird_slots'), bps: await setting('early_bird_bps'), days: await setting('early_bird_days'),
@@ -139,10 +145,12 @@ router.put('/api/admin/commissions/early-bird', auth.requireRole('admin'), async
 
 // ---------- Admin: Payouts ----------
 
-// Admin: every shop's balance (positive = the platform owes the shop; negative = the shop owes commission).
+// Admin: every shop's balance (positive = the platform owes the shop; negative = the shop owes commission), with
+// where its payouts go (the bank account number masked to its last 4 digits).
 router.get('/api/admin/payouts', auth.requireRole('admin'), async (req, res) => {
   const shops = [];
-  for (const shop of await db.all("SELECT id, shop_name, status FROM sellers WHERE status <> 'pending' ORDER BY shop_name COLLATE NOCASE")) {
+  const rows = await db.all(`SELECT id, shop_name, status, ${sellers.PAYOUT_COLUMNS} FROM sellers WHERE status <> 'pending' ORDER BY shop_name COLLATE NOCASE`);
+  for (const shop of rows.map(sellers.withMaskedPayoutDetails)) {
     shops.push({ ...shop, balance: await balanceOf(shop.id) });
   }
   const payouts = await db.all(`

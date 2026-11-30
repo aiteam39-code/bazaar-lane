@@ -10,7 +10,7 @@ const { productAddress } = require('./storefront');
 
 const router = express.Router();
 const { HttpError } = auth;
-const SITE_URL = process.env.SITE_URL || `http://localhost:${Number(process.env.PORT) || 3000}`;
+const { siteUrl } = require('../site-url'); // SITE_URL, else the address the visitor used (https live)
 
 // The help and policy pages: address, file, title and description.
 const HELP_PAGES = [
@@ -68,7 +68,7 @@ router.post('/api/newsletter', async (req, res) => {
   if (added.changes === 1) {
     await mail.sendEmail(email, `You are on the ${MARKETPLACE_NAME} newsletter`, [
       'Thank you for signing up. We write about once a month, about new shops and new products.',
-      `To stop at any time, open: ${SITE_URL}/unsubscribe/${token}`,
+      `To stop at any time, open: ${siteUrl(req)}/unsubscribe/${token}`,
     ]);
   }
   res.json({ ok: true, message: 'Thank you. You are on the list. Every email has a link to stop.' });
@@ -93,21 +93,22 @@ router.get('/unsubscribe/:token', async (req, res) => {
 router.get('/sitemap.xml', async (req, res) => {
   const addresses = ['/', '/search', '/sell', ...HELP_PAGES.map(([address]) => address)];
   for (const shop of await db.all("SELECT slug FROM sellers WHERE status = 'active' ORDER BY id")) addresses.push('/store/' + shop.slug);
-  for (const category of await db.all('SELECT name FROM categories ORDER BY id')) addresses.push('/category/' + slugify(category.name));
+  for (const category of await db.all('SELECT name FROM categories WHERE merged_into IS NULL ORDER BY id')) addresses.push('/category/' + slugify(category.name));
   const products = await db.all(`
     SELECT products.id, products.name FROM products JOIN sellers ON sellers.id = products.seller_id
     WHERE products.active = 1 AND products.deleted = 0 AND products.hidden = 0 AND products.stock > 0 AND sellers.status = 'active'
     ORDER BY products.id`);
   for (const product of products) addresses.push(productAddress(product));
+  const site = siteUrl(req);
   const xmlSafe = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const urls = addresses.map((address) => `  <url><loc>${xmlSafe(SITE_URL + address)}</loc></url>`).join('\n');
+  const urls = addresses.map((address) => `  <url><loc>${xmlSafe(site + address)}</loc></url>`).join('\n');
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
 });
 
 // /robots.txt: everything may be read except the staff pages, the private tracking links and the payment pages.
 router.get('/robots.txt', (req, res) => {
   res.type('text/plain').send(['User-agent: *', 'Disallow: /admin', 'Disallow: /seller', 'Disallow: /track', 'Disallow: /pay',
-    'Disallow: /api', `Sitemap: ${SITE_URL}/sitemap.xml`, ''].join('\n'));
+    'Disallow: /api', `Sitemap: ${siteUrl(req)}/sitemap.xml`, ''].join('\n'));
 });
 
 // The friendly "page not found" page (status 404), with the search box and a link home. server.js uses it last.

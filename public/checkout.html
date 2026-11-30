@@ -25,24 +25,55 @@
 
     <form id="checkout-form" class="card hidden" novalidate>
       <h2>Your details</h2>
+      <p class="small muted">Every field is needed. We keep what you type on this device until the order is placed.</p>
       <div class="field">
         <label for="customer-name">Name</label>
-        <input id="customer-name" type="text" autocomplete="name" maxlength="60" required>
+        <input id="customer-name" name="customer_name" type="text" autocomplete="name" maxlength="60" required aria-describedby="customer-name-error">
+        <p class="field-error" id="customer-name-error"></p>
       </div>
       <div class="field">
-        <label for="phone">Phone</label>
-        <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" required>
-        <div class="hint">10 digits, without +91. The shops call this number about delivery.</div>
+        <label for="phone">Mobile number</label>
+        <input id="phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" required aria-describedby="phone-hint phone-error">
+        <div class="hint" id="phone-hint">10 digits, without +91. The shops call this number about delivery.</div>
+        <p class="field-error" id="phone-error"></p>
       </div>
       <div class="field">
         <label for="email">Email</label>
-        <input id="email" type="email" autocomplete="email" maxlength="100" required>
+        <input id="email" name="email" type="email" autocomplete="email" maxlength="100" required aria-describedby="email-error">
+        <p class="field-error" id="email-error"></p>
       </div>
-      <div class="field">
-        <label for="address">Delivery address</label>
-        <textarea id="address" rows="3" maxlength="300" autocomplete="street-address" required></textarea>
-        <div class="hint">House, street, area, city and PIN code.</div>
-      </div>
+      <fieldset class="address-fields">
+        <legend>Delivery address</legend>
+        <div class="field">
+          <label for="house">House or flat, building</label>
+          <input id="house" name="house" type="text" autocomplete="address-line1" maxlength="100" required aria-describedby="house-error">
+          <p class="field-error" id="house-error"></p>
+        </div>
+        <div class="field">
+          <label for="street">Street or area</label>
+          <input id="street" name="street" type="text" autocomplete="address-line2" maxlength="100" required aria-describedby="street-error">
+          <p class="field-error" id="street-error"></p>
+        </div>
+        <div class="address-row">
+          <div class="field">
+            <label for="city">Town or city</label>
+            <input id="city" name="city" type="text" autocomplete="address-level2" maxlength="60" required aria-describedby="city-error">
+            <p class="field-error" id="city-error"></p>
+          </div>
+          <div class="field">
+            <label for="state">State</label>
+            <select id="state" name="state" autocomplete="address-level1" required aria-describedby="state-error">
+              <option value="">Choose your state</option>
+            </select>
+            <p class="field-error" id="state-error"></p>
+          </div>
+          <div class="field">
+            <label for="pin">PIN code</label>
+            <input id="pin" name="pin" type="text" inputmode="numeric" autocomplete="postal-code" maxlength="6" required aria-describedby="pin-error">
+            <p class="field-error" id="pin-error"></p>
+          </div>
+        </div>
+      </fieldset>
       <section id="gift-options" class="gift-options hidden" aria-labelledby="gift-title">
         <h3 id="gift-title">Gift options</h3>
         <p class="small muted">Each shop wraps its own part. The wrap price is the shop's own, added to that shop's total.</p>

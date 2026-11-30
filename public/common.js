@@ -270,10 +270,49 @@ function goToLoginIfNeeded(error) {
   return true;
 }
 
+// ---------- The header facts: ONE call for every page, kept in this tab for 5 minutes ----------
+
+const HEADER_KEY = 'bazaarHeader';       // { at, data } in sessionStorage
+const HEADER_KEEP_MS = 5 * 60 * 1000;    // 5 minutes
+let headerFactsAsk = null;               // the one request this page makes (shared by everyone who asks)
+
+// The header facts saved in this tab, when they are less than 5 minutes old (else null).
+function savedHeaderFacts() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(HEADER_KEY) || 'null');
+    if (saved && saved.data && Date.now() - saved.at < HEADER_KEEP_MS) return saved.data;
+  } catch (e) {
+    // Nothing saved, or saving is blocked: ask the server.
+  }
+  return null;
+}
+
+// The facts every page's header needs: { name, delivery, search_words, categories }. One GET /api/header per tab
+// every 5 minutes at most; every part of the page that asks shares the same answer.
+function headerFacts() {
+  if (headerFactsAsk) return headerFactsAsk;
+  const saved = savedHeaderFacts();
+  if (saved) {
+    headerFactsAsk = Promise.resolve(saved);
+    return headerFactsAsk;
+  }
+  headerFactsAsk = api('GET', '/api/header').then((data) => {
+    try {
+      sessionStorage.setItem(HEADER_KEY, JSON.stringify({ at: Date.now(), data }));
+    } catch (e) {
+      // Saving is blocked: the next page asks again.
+    }
+    return data;
+  });
+  headerFactsAsk.catch(() => { headerFactsAsk = null; }); // a failed ask may be tried again
+  return headerFactsAsk;
+}
+
 // Puts the marketplace name in every element with class "site-name" and in the browser tab title.
 async function fillSiteName() {
   try {
-    const info = await api('GET', '/api/info');
+    const info = await headerFacts();
+    if (!info.name) return;
     document.querySelectorAll('.site-name').forEach((element) => { element.textContent = info.name; });
     document.title = document.title.replace('Bazaar Lane', info.name);
   } catch (e) {

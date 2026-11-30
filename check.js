@@ -90,11 +90,11 @@ function checkPortIsFree(port = PORT) {
 // Starts the test copy on port 3101 with the test database, and waits until it answers.
 // testClock (optional): an ISO date the test copy uses as "now" for seasons (only a test copy, with ALLOW_TEST_CLOCK,
 // can move its clock). Stopping and starting it keeps every row: the data lives in this check's own database.
-async function startServer(testClock) {
+async function startServer(testClock, extraEnv = {}) {
   let output = '';
   server = spawn(process.execPath, ['server.js'], {
     cwd: __dirname,
-    env: testCopyEnv({ PORT: String(PORT), RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', TEST_CLOCK: testClock || '' }),
+    env: testCopyEnv({ PORT: String(PORT), RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', TEST_CLOCK: testClock || '', ...extraEnv }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   serverRunning = true;
@@ -134,8 +134,8 @@ function wait(ms) {
 function newBrowser() {
   const browser = { cookie: '' };
   // Sends one request and returns { status, data, headers }.
-  browser.call = async (method, url, body) => {
-    const headers = {};
+  browser.call = async (method, url, body, extraHeaders = {}) => {
+    const headers = { ...extraHeaders };
     if (browser.cookie) headers.Cookie = browser.cookie;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(BASE + url, {
@@ -228,7 +228,8 @@ async function measureInChrome(pages, width, height) {
           tiles: document.querySelectorAll('.category-tile').length, promos: document.querySelectorAll('.promo-card').length,
           rows: document.querySelectorAll('.category-row:not(.is-loading)').length, hiddenSections: document.querySelectorAll('.will-reveal:not(.is-in)').length,
           accents: [...document.querySelectorAll('.accent, .ik-atc-accent')].filter((el) => el.offsetParent !== null && (el.matches('button, a, [role=button]') || el.querySelector('button'))).length,
-          arrowMoved, small };
+          arrowMoved, small, cards: document.querySelectorAll('main .card-slot').length,
+          ring: document.querySelectorAll('main .carousel-item, main [data-offset]').length };
       })()`);
       report.push(measured ? { url, ...measured } : { url, error: 'the page could not be measured' });
     }
@@ -308,14 +309,14 @@ async function homePageShops() {
   return answer.data.shops.map((shop) => shop.shop_name);
 }
 
-async function count(sql) {
-  return (await db.get(sql)).n;
+async function count(sql, ...values) {
+  return Number((await db.get(sql, ...values)).n);
 }
 
 // A product form for the checks, with the price typed in rupees as on the page. extra changes some fields.
 async function zzProduct(name, extra = {}) {
   return {
-    name, category_id: await categoryId('Food and spices'), price: '120',
+    name, category_id: await categoryId('Pantry and spices'), price: '120',
     description: 'ZZ check product', stock: 10, low_stock_level: 3, ...extra,
   };
 }
@@ -353,7 +354,8 @@ async function cartLine(name, quantity) {
 function zzCheckout(items, extra = {}) {
   return {
     customer_name: 'ZZ Check Customer', phone: '9000000990', email: 'zz-customer@check.test',
-    address: '12 ZZ Check Street, Test Town 560001', payment_method: 'cod', items,
+    house: '12 ZZ House', street: 'ZZ Check Street', city: 'Test Town', state: 'Karnataka', pin: '560001',
+    payment_method: 'cod', items,
     phone_token: (state.phoneTokens || {})[extra.phone || '9000000990'], ...extra,
   };
 }
@@ -416,11 +418,12 @@ async function runChecks() {
     expect(active.length === 10, `there should be 3 + 7 maker shops = 10 active shops, found ${active.length}`);
     expect(active.includes('Chilli Lane Pantry'), 'Chilli Lane Pantry should be one of the active shops');
     expect((await count("SELECT COUNT(*) AS n FROM sellers WHERE status = 'pending'")) === 1, 'there should be 1 pending shop');
-    const firstFour = (await db.all("SELECT commission_bps FROM categories WHERE name IN ('Food and spices', 'Home and kitchen', 'Clothing', 'Gifts and crafts')")).map((row) => row.commission_bps);
+    const firstFour = (await db.all("SELECT commission_bps FROM categories WHERE name IN ('Pantry and spices', 'Home and kitchen', 'Clothing and accessories', 'Gifts and festive')")).map((row) => row.commission_bps);
     expect(firstFour.length === 4 && new Set(firstFour).size === 4, `the first 4 categories should have 4 different rates, found ${firstFour}`);
-    expect((await count('SELECT COUNT(*) AS n FROM categories')) === 22, `there should be 22 categories, found ${await count('SELECT COUNT(*) AS n FROM categories')}`);
+    // The catalogue tidy (demo fixes item 25): a new database has the 12 merged categories and no retired rows.
+    expect((await count('SELECT COUNT(*) AS n FROM categories WHERE merged_into IS NULL')) === 12, `there should be 12 categories, found ${await count('SELECT COUNT(*) AS n FROM categories WHERE merged_into IS NULL')}`);
     const products = await count('SELECT COUNT(*) AS n FROM products');
-    expect(products === 203, `there should be 18 + 34 + 151 = 203 sample products, found ${products}`);
+    expect(products === 202, `a new database has 202 sample products (the seed paper notebook is left out), found ${products}`);
     const empty = (await db.all(`SELECT name FROM categories WHERE NOT EXISTS (SELECT 1 FROM products JOIN sellers ON sellers.id = products.seller_id
       WHERE products.category_id = categories.id AND products.active = 1 AND products.stock > 0 AND sellers.status = 'active')`)).map((r) => r.name);
     expect(empty.length === 0, `no category may be empty, these are: ${empty.join(', ')}`);
@@ -430,17 +433,17 @@ async function runChecks() {
     expect((await count("SELECT COUNT(*) AS n FROM settings WHERE key = 'cod_enabled' AND value = '1'")) === 1, 'cash on delivery should be on');
   });
 
-  await check('S1', 'A new seller signs up: the shop is pending, not on the home page, and the seller cannot add products (403); a bad phone, email, password or shop name and a used email or name are refused with a clear message', async () => {
+  await check('S1', 'A new seller signs up: the shop is pending, not on the home page, and the seller may only prepare draft products no customer sees; a bad phone, email, password or shop name and a used email or name are refused with a clear message', async () => {
     state.one = await signUpShop('ZZ Test Shop One', 'zz-one@check.test', '9000000901');
     const me = await state.one.call('GET', '/api/me');
     expect(me.status === 200 && me.data.shop.status === 'pending', `the new shop should be pending, got ${show(me)}`);
     expect(!(await homePageShops()).includes('ZZ Test Shop One'), 'a pending shop should not be on the home page');
     expect((await newBrowser().call('GET', '/api/store/zz-test-shop-one')).status === 404, "a pending shop's page should say it is not available");
+    // Demo fixes item 18: a pending seller may prepare draft products, but no customer sees them (PENDING checks more).
     const addWhilePending = await state.one.call('POST', '/api/seller/products', await zzProduct('ZZ Pending Jam'));
-    expect(addWhilePending.status === 403 && /waiting for approval/.test(addWhilePending.data.error),
-      `a pending seller must not add products (403), got ${show(addWhilePending)}`);
-    expect((await state.one.call('GET', '/api/seller/products')).status === 403, 'a pending seller should not get a products list');
-    expect((await count("SELECT COUNT(*) AS n FROM products WHERE name = 'ZZ Pending Jam'")) === 0, 'nothing may be saved for a pending seller');
+    expect(addWhilePending.status === 201, `a pending seller may add a draft product, got ${show(addWhilePending)}`);
+    expect((await state.one.call('GET', '/api/seller/products')).status === 200, 'a pending seller gets their own products list');
+    expect(!(await searchNames({ search: 'ZZ Pending Jam' })).includes('ZZ Pending Jam'), "a pending shop's draft is not in search");
 
     const badForms = [
       [{ shop_name: 'ZZ Bad', email: 'zz-bad@check.test', password: ZZ_PASSWORD, phone: '12345' }, 'Phone'],
@@ -648,7 +651,7 @@ async function runChecks() {
       `it should be saved with price 19950 paise and stock 12, found ${JSON.stringify(saved)}`);
     const store = await storeProducts('chilli-lane-pantry');
     expect(store.some((p) => p.name === 'ZZ Ghost Pepper Jam' && p.price === 19950), 'it should show on the storefront');
-    expect((await searchNames({ category: String(await categoryId('Food and spices')) })).includes('ZZ Ghost Pepper Jam'), 'it should show in its category');
+    expect((await searchNames({ category: String(await categoryId('Pantry and spices')) })).includes('ZZ Ghost Pepper Jam'), 'it should show in its category');
     expect((await searchNames({ search: 'ghost PEPP' })).includes('ZZ Ghost Pepper Jam'), 'search should find it by part of its name');
     expect((await newBrowser().call('GET', `/api/products/${state.jamId}`)).status === 200, 'its product page should work');
 
@@ -764,7 +767,7 @@ async function runChecks() {
 
   await check('C1', 'The home page lists only active shops and the categories; search finds a product by part of its name, in any letter case, and only shows products that can be bought', async () => {
     const categories = (await newBrowser().call('GET', '/api/categories')).data.categories;
-    expect(categories.length === 22 && categories.every((c) => Number.isInteger(c.product_count)), 'the 22 categories should be listed, each with a count');
+    expect(categories.length === 12 && categories.every((c) => Number.isInteger(c.product_count)), 'the 12 categories should be listed, each with a count (retired ones never)');
     const shops = await homePageShops();
     expect(shops.includes('Chilli Lane Pantry') && !shops.includes('Brass Bell Crafts') && !shops.includes('ZZ Test Shop Two'), 'only active shops should be listed');
     const chilli = await searchNames({ search: 'CHILLI' });
@@ -802,7 +805,8 @@ async function runChecks() {
     const names = towels.data.products.map((p) => p.name);
     expect(names.includes('Handloom Bath Towel') && names.every((name) => /towel/i.test(name)), `the admin search should find the towels, got ${names}`);
     const byShop = await state.admin.call('GET', '/api/admin/products?search=terracotta');
-    const terracottaCount = await count("SELECT COUNT(*) AS n FROM products JOIN sellers ON sellers.id = products.seller_id WHERE sellers.shop_name = 'Terracotta Corner' AND products.deleted = 0");
+    // Every product of the shop Terracotta Corner, plus other shops' products with "terracotta" in their name.
+    const terracottaCount = await count("SELECT COUNT(*) AS n FROM products JOIN sellers ON sellers.id = products.seller_id WHERE (sellers.shop_name = 'Terracotta Corner' OR products.name ILIKE '%terracotta%') AND products.deleted = 0");
     expect(byShop.data.products.length === terracottaCount && terracottaCount >= 18, `the admin search should also find products by shop name (all ${terracottaCount}), got ${byShop.data.products.length}`);
 
     const towel = await productRow('Handloom Bath Towel');
@@ -834,7 +838,7 @@ async function runChecks() {
     expect((await storeProducts('handloom-nook')).some((p) => p.id === towel.id), 'after Unhide and Switch on, the towel is back on the storefront');
   });
 
-  await check('C3', 'A cart from 2 shops is grouped by shop, each with its shipping fee (free only ABOVE that shop\'s limit), and the right grand total; checkout charges the same total, and a total or price sent by the browser is ignored', async () => {
+  await check('C3', 'A cart from 2 shops is grouped by shop, each with its shipping fee (free at or above that shop\'s limit), and the right grand total; checkout charges the same total, and a total or price sent by the browser is ignored', async () => {
     const cart = [await cartLine('Hot Chilli Sauce', 1), await cartLine('Red Chilli Garlic Chutney', 1), await cartLine('Clay Tea Cups (set of 4)', 3)];
     const priced = await newBrowser().call('POST', '/api/cart', { items: cart });
     expect(priced.status === 200 && priced.data.groups.length === 2 && priced.data.problems.length === 0, `the cart should have 2 shop groups, got ${show(priced)}`);
@@ -848,13 +852,13 @@ async function runChecks() {
       `Terracotta Corner should be Rs 1,140 with free shipping, got ${JSON.stringify(terracotta).slice(0, 200)}`);
     expect(priced.data.items_total === 151000 && priced.data.shipping_total === 4000 && priced.data.grand_total === 155000,
       `the grand total should be Rs 1,550, got ${priced.data.grand_total}`);
-    // Free shipping only ABOVE the limit: exactly Rs 499 still pays Rs 40, Rs 499.01 ships free.
+    // Free shipping at the limit or above (demo fixes item 21): Rs 498.99 pays Rs 40, exactly Rs 499 ships free.
+    await state.pantry.call('POST', '/api/seller/products', await zzProduct('ZZ Limit 498.99 Paste', { price: '498.99' }));
     await state.pantry.call('POST', '/api/seller/products', await zzProduct('ZZ Limit 499 Paste', { price: '499' }));
-    await state.pantry.call('POST', '/api/seller/products', await zzProduct('ZZ Limit 499.01 Paste', { price: '499.01' }));
+    const underLimit = await newBrowser().call('POST', '/api/cart', { items: [await cartLine('ZZ Limit 498.99 Paste', 1)] });
     const atLimit = await newBrowser().call('POST', '/api/cart', { items: [await cartLine('ZZ Limit 499 Paste', 1)] });
-    const overLimit = await newBrowser().call('POST', '/api/cart', { items: [await cartLine('ZZ Limit 499.01 Paste', 1)] });
-    expect(atLimit.data.groups[0].shipping === 4000, 'exactly Rs 499 (the limit itself) should still pay Rs 40 shipping');
-    expect(overLimit.data.groups[0].shipping === 0, 'Rs 499.01 (above the limit) should ship free');
+    expect(underLimit.data.groups[0].shipping === 4000, 'Rs 498.99 (just under the limit) should pay Rs 40 shipping');
+    expect(atLimit.data.groups[0].shipping === 0, 'exactly Rs 499 (the limit itself) should ship free');
     // Checkout: the same total, whatever the browser says the total or the prices are.
     const fakeCart = cart.map((line) => ({ ...line, price: 1, unit_price: 1 }));
     const order = await placeOrder(fakeCart, { total: 100, grand_total: 100, shipping_total: 0 });
@@ -870,9 +874,9 @@ async function runChecks() {
     const good = [await cartLine('Hot Chilli Sauce', 1)];
     const badForms = [
       [zzCheckout([]), 'empty'],
-      [zzCheckout(good, { phone: '12345' }), 'Phone'],
+      [zzCheckout(good, { phone: '12345' }), 'mobile number'],
       [zzCheckout(good, { email: 'not-an-email' }), 'email'],
-      [zzCheckout(good, { address: '' }), 'address'],
+      [zzCheckout(good, { house: '' }), 'house'],
       [zzCheckout(good, { customer_name: ' ' }), 'name'],
       [zzCheckout([await cartLine('Hot Chilli Sauce', 99)]), 'Quantity'],
       [zzCheckout([await cartLine('Hot Chilli Sauce', 0)]), 'Quantity'],
@@ -883,7 +887,8 @@ async function runChecks() {
     ];
     for (const [form, word] of badForms) {
       const answer = await newBrowser().call('POST', '/api/checkout', form);
-      expect(answer.status === 400 && String(answer.data.error).includes(word),
+      const said = String(answer.data.error) + ' ' + JSON.stringify(answer.data.fields || {}); // field errors come in fields
+      expect(answer.status === 400 && said.includes(word),
         `${JSON.stringify(form).slice(0, 100)} should be refused with a message about "${word}", got ${show(answer)}`);
     }
     expect((await count('SELECT COUNT(*) AS n FROM customer_orders')) === ordersBefore, 'a refused checkout must not save an order');
@@ -941,7 +946,7 @@ async function runChecks() {
     const terracotta = parts.find((p) => p.shop_name === 'Terracotta Corner');
     const pantry = parts.find((p) => p.shop_name === 'Chilli Lane Pantry');
     expect(terracotta.commission_bps === 900 && terracotta.commission === 10260, `Terracotta Corner's own 9% of Rs 1,140 = Rs 102.60, got ${terracotta.commission_bps} and ${terracotta.commission}`);
-    expect(pantry.commission_bps === 800 && pantry.commission === 2960, `Chilli Lane Pantry (Food and spices, 8%) of Rs 370 = Rs 29.60, got ${pantry.commission_bps} and ${pantry.commission}`);
+    expect(pantry.commission_bps === 800 && pantry.commission === 2960, `Chilli Lane Pantry (Pantry and spices, 8%) of Rs 370 = Rs 29.60, got ${pantry.commission_bps} and ${pantry.commission}`);
     const handloom = await placeOrder([await cartLine('Cotton Tote Bag', 1)]); // a Gifts product, but most of the shop is Clothing
     const handloomPart = (await partsOfToken(handloom.token))[0];
     expect(handloomPart.commission_bps === 1200 && handloomPart.commission === 3360, `Handloom Nook's category is Clothing (12%): Rs 33.60 on Rs 280, got ${handloomPart.commission_bps} and ${handloomPart.commission}`);
@@ -952,10 +957,10 @@ async function runChecks() {
     expect(soap.status === 201, `the ZZ shop should add its product, got ${show(soap)}`);
     const defaultOrder = await placeOrder([await cartLine('ZZ Default Rate Soap', 1)]);
     expect((await partsOfToken(defaultOrder.token))[0].commission_bps === 1000, 'a shop with no own rate and no category rate should get the default 10%');
-    await db.run("UPDATE categories SET commission_bps = 2000 WHERE name = 'Food and spices'");
+    await db.run("UPDATE categories SET commission_bps = 2000 WHERE name = 'Pantry and spices'");
     const newOrder = await placeOrder([await cartLine('Hot Chilli Sauce', 1)]);
     const oldPart = (await partsOfToken(state.twoShopOrder.token)).find((p) => p.shop_name === 'Chilli Lane Pantry');
-    await db.run("UPDATE categories SET commission_bps = 800 WHERE name = 'Food and spices'"); // put the rate back
+    await db.run("UPDATE categories SET commission_bps = 800 WHERE name = 'Pantry and spices'"); // put the rate back
     expect(oldPart.commission_bps === 800 && oldPart.commission === 2960, 'an old order must keep its rate and its commission');
     expect((await partsOfToken(newOrder.token))[0].commission_bps === 2000, 'a new order should get the new rate');
   });
@@ -1062,7 +1067,7 @@ async function runChecks() {
     const kitScript = String((await newBrowser().call('GET', '/kit.js')).data);
     expect(kitScript.includes("'Sell on '") && kitScript.includes("'Categories'") && kitScript.includes("search.action = '/search'"),
       'kit.js should build the header with the search box, Categories and Sell on Bazaar Lane');
-    for (const address of ['/', '/search', '/category/food-and-spices', '/store/chilli-lane-pantry', '/cart.html', '/checkout.html', '/sell', '/find-my-orders.html']) {
+    for (const address of ['/', '/search', '/category/pantry-and-spices', '/store/chilli-lane-pantry', '/cart.html', '/checkout.html', '/sell', '/find-my-orders.html']) {
       const page = String((await newBrowser().call('GET', address)).data);
       expect(page.includes('data-customer-header') && page.includes('/kit.js'), `${address} should have the customer header`);
     }
@@ -1188,7 +1193,7 @@ async function runChecks() {
 
   await check('L1', 'Customer pages get their own title and meta description from the server, one H1 and a clean address (/category/<slug>, /store/<slug>, /product/<id>-<slug>)', async () => {
     const pickle = await productId('Green Chilli Pickle');
-    const pages = ['/', '/search?search=pot', '/category/clothing', '/store/terracotta-corner', `/product/${pickle}-green-chilli-pickle`, '/sell',
+    const pages = ['/', '/search?search=pot', '/category/clothing-and-accessories', '/store/terracotta-corner', `/product/${pickle}-green-chilli-pickle`, '/sell',
       '/cart.html', '/checkout.html', '/find-my-orders.html', '/orders.html'];
     const titles = new Set();
     const descriptions = new Set();
@@ -1210,7 +1215,7 @@ async function runChecks() {
     const emailsBefore = await count('SELECT COUNT(*) AS n FROM emails');
     const stockBefore = await stockOf('Clay Planter');
     const order = await placeOnlineOrder([await cartLine('Clay Planter', 1), await cartLine('Smoky Chilli Oil', 1)]);
-    expect(order.answer.status === 201 && /^\/pay\/fake\/\d+$/.test(order.answer.data.payment.pay_url), `an online order should go to FakePay, got ${show(order.answer)}`);
+    expect(order.answer.status === 201 && /^\/pay\/fake\/[a-f0-9]{32}$/.test(order.answer.data.payment.pay_url), `an online order should go to FakePay, got ${show(order.answer)}`);
     const parts = await partsOfToken(order.token);
     expect(parts.length === 2 && parts.every((p) => p.status === 'pending_payment' && p.payment_status === 'unpaid'), 'both parts wait for payment');
     expect((await stockOf('Clay Planter')) === stockBefore - 1, 'the stock is reserved while it waits');
@@ -1277,15 +1282,17 @@ async function runChecks() {
     expect(twice.status === 400 && (await count(`SELECT COUNT(*) AS n FROM refunds WHERE seller_order_id = ${pantryPart.id}`)) === 1, `a second refund is refused, got ${show(twice)}`);
     const notCancelled = await state.admin.call('POST', `/api/admin/parts/${other.id}/refund`);
     expect(notCancelled.status === 400, 'a part that is still placed cannot be refunded');
-    const payment = await db.get('SELECT amount FROM payments WHERE id = ?', order.paymentId);
-    const refunded = await count(`SELECT COALESCE(SUM(amount), 0) AS n FROM refunds WHERE payment_id = ${order.paymentId}`);
+    // The payment's id in addresses is its random public id (demo fixes item 6); the refunds use the row id.
+    const payment = await db.get('SELECT id, amount FROM payments WHERE public_id = ?', order.paymentId);
+    const refunded = await count('SELECT COALESCE(SUM(amount), 0) AS n FROM refunds WHERE payment_id = ?', payment.id);
     expect(refunded <= payment.amount, 'refunds are never bigger than what was paid');
     expect((await db.get("SELECT COUNT(*) AS n FROM emails WHERE subject LIKE '%refund of%'")).n >= 1, 'the refund email went out');
   });
 
   await check('PAY', 'The admin Payments page lists every payment with its split per shop (shop total, commission, shop share; the numbers add up) and its refunds; the admin switches cash on delivery off and on; a visitor and a seller are refused', async () => {
     const page = await state.admin.call('GET', '/api/admin/payments');
-    const payment = page.data.payments.find((p) => p.id === state.paidOrder.paymentId);
+    const rowId = (await db.get('SELECT id FROM payments WHERE public_id = ?', state.paidOrder.paymentId)).id;
+    const payment = page.data.payments.find((p) => p.id === rowId);
     expect(payment && payment.status === 'paid' && payment.refunds.length === 1, 'the paid payment and its refund are listed');
     const total = payment.split.reduce((sum, part) => sum + part.total, 0);
     expect(total === payment.amount, `the shops' totals add up to the payment, ${total} vs ${payment.amount}`);
@@ -1591,10 +1598,10 @@ async function runChecks() {
   });
 
   await check('M1b', 'Rate screens: the admin changes the default, a category and a shop rate (percent on screen, basis points saved); new orders copy the new rate, old orders keep theirs', async () => {
-    const food = await categoryId('Food and spices');
+    const food = await categoryId('Pantry and spices');
     const before = await placeOrder([await cartLine('Smoky Chilli Oil', 1)]);
     const oldPart = (await partsOfToken(before.token))[0];
-    expect(oldPart.commission_bps === 800, 'the pantry pays the Food and spices 8%');
+    expect(oldPart.commission_bps === 800, 'the pantry pays the Pantry and spices 8%');
     const changed = await state.admin.call('PUT', `/api/admin/commissions/category/${food}`, { percent: '6.5' });
     expect(changed.status === 200 && (await db.get('SELECT commission_bps FROM categories WHERE id = ?', food)).commission_bps === 650, '6.5% is saved as 650');
     const after = await placeOrder([await cartLine('Smoky Chilli Oil', 1)]);
@@ -1638,7 +1645,7 @@ async function runChecks() {
     await db.run('UPDATE sellers SET approved_at = ? WHERE shop_name = ?', old, 'ZZ Early One');
     const later = await placeOrder([{ product_id: added.data.id, quantity: 1 }]);
     expect((await partsOfToken(later.token))[0].commission_bps === 800 && (await partsOfToken(order.token))[0].commission_bps === 500,
-      'after 90 days it falls back to its category rate (Food and spices 8%), and the old order keeps 5%');
+      'after 90 days it falls back to its category rate (Pantry and spices 8%), and the old order keeps 5%');
     await state.admin.call('PUT', '/api/admin/commissions/early-bird', { slots: '0', percent: '5', days: '90' }); // put back
   });
 
@@ -1762,7 +1769,7 @@ async function runChecks() {
   await check('L1b', '/sitemap.xml lists the home page, the help pages, active shops, categories and buyable products (and nothing hidden); /robots.txt keeps out /admin, /seller, /track and /pay; a wrong address shows the friendly 404 page with search and a link home', async () => {
     const sitemap = String((await newBrowser().call('GET', '/sitemap.xml')).data);
     const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
-    for (const must of ['/', '/about', '/refunds', '/store/chilli-lane-pantry', '/category/food-and-spices']) expect(locs.includes(must), `the sitemap lists ${must}`);
+    for (const must of ['/', '/about', '/refunds', '/store/chilli-lane-pantry', '/category/pantry-and-spices']) expect(locs.includes(must), `the sitemap lists ${must}`);
     expect(!locs.includes('/store/brass-bell-crafts'), 'a pending shop is not listed');
     const woollen = await productId('Woollen Shawl');
     expect(!locs.some((l) => l.startsWith(`/product/${woollen}-`)), 'a switched-off product is not listed');
@@ -1779,9 +1786,11 @@ async function runChecks() {
   });
 
   await check('L2', 'Customer pages load no outside fonts or scripts; product pictures have text labels (alt); status is never colour alone; the bag and checkout use real buttons, labels and fields (keyboard)', async () => {
-    for (const address of ['/', '/search', '/category/clothing', '/store/handloom-nook', '/cart.html', '/checkout.html', '/about', '/sell']) {
+    for (const address of ['/', '/search', '/category/clothing-and-accessories', '/store/handloom-nook', '/cart.html', '/checkout.html', '/about', '/sell']) {
       const html = String((await newBrowser().call('GET', address)).data);
-      expect(!/<(script|link)[^>]+(src|href)="https?:/i.test(html), `${address} loads nothing from outside websites`);
+      // rel=canonical is an address, not something loaded, so it does not count.
+      const loaded = html.replace(/<link rel="canonical"[^>]*>/gi, '');
+      expect(!/<(script|link)[^>]+(src|href)="https?:/i.test(loaded), `${address} loads nothing from outside websites`);
     }
     const css = String((await newBrowser().call('GET', '/style.css')).data);
     expect(!/@import url\("https?:/.test(css) && !/fonts\.googleapis/.test(css), 'the font comes from this app');
@@ -1911,10 +1920,10 @@ async function runChecks() {
   });
 
   await check('CAROUSEL', 'The category pages /category/<id> exist and load the carousel, as do the home page and the shop pages; a category\'s list only has products that can be bought (how it turns is checked by hand)', async () => {
-    const foodId = await categoryId('Food and spices');
+    const foodId = await categoryId('Pantry and spices');
     const moved = await newBrowser().call('GET', `/category/${foodId}`);
     expect(moved.status === 301, `an old /category/<id> address should move to the clean address, got ${moved.status}`);
-    const page = await newBrowser().call('GET', '/category/food-and-spices');
+    const page = await newBrowser().call('GET', '/category/pantry-and-spices');
     expect(page.status === 200 && String(page.data).includes('/carousel.js') && String(page.data).includes('This category does not exist'),
       'the category page should be served, with the carousel script and its "not found" text');
     for (const address of ['/store/chilli-lane-pantry']) {
@@ -1930,7 +1939,7 @@ async function runChecks() {
       WHERE products.category_id = ? AND products.active = 1 AND products.deleted = 0 AND products.hidden = 0
         AND products.stock > 0 AND sellers.status = 'active'`, foodId)).map((row) => row.id);
     expect(ids.length === buyable.length && buyable.every((id) => ids.includes(id)) && food.every((p) => !p.sold_out),
-      `the Food and spices list should be exactly its ${buyable.length} products that can be bought, got ${ids.length}`);
+      `the Pantry and spices list should be exactly its ${buyable.length} products that can be bought, got ${ids.length}`);
   });
 
   await check('ORDERS', 'The admin Orders page lists every customer order with its shops\' parts, commission and who changed what; a seller gets 403 and a visitor 401', async () => {
@@ -1957,7 +1966,7 @@ async function runChecks() {
     const home = (await newBrowser().call('GET', '/api/home')).data;
     const withProducts = (await db.get(`SELECT COUNT(DISTINCT products.category_id) AS n FROM products JOIN sellers ON sellers.id = products.seller_id
       WHERE products.active = 1 AND products.deleted = 0 AND products.hidden = 0 AND products.stock > 0 AND sellers.status = 'active'`)).n;
-    expect(home.categories.length >= 20 && home.categories.length === withProducts, `the home page shows ${home.categories.length} tiles for ${withProducts} categories with products`);
+    expect(home.categories.length >= 12 && home.categories.length === withProducts, `the home page shows ${home.categories.length} tiles for ${withProducts} categories with products`);
     for (const tile of home.categories) {
       const page = await newBrowser().call('GET', '/category/' + tile.slug);
       expect(page.status === 200 && String(page.data).includes(tile.name), `the tile ${tile.name} opens /category/${tile.slug} (${page.status})`);
@@ -2029,7 +2038,7 @@ async function runChecks() {
     }
     const home = report[0];
     expect(home.sticky === 'sticky', 'the home page header is sticky');
-    expect(home.rows >= 6 && home.tiles >= 20 && home.promos >= 6, `the home page drew ${home.tiles} tiles, ${home.promos} promo cards and ${home.rows} rows`);
+    expect(home.rows >= 6 && home.tiles >= 12 && home.promos >= 6, `the home page drew ${home.tiles} tiles, ${home.promos} promo cards and ${home.rows} rows`);
     expect(home.small.length === 0, 'these home page buttons are under 44px: ' + home.small.join(', '));
     expect(home.rows === home.tiles, `scrolling down loads every category row (${home.rows} of ${home.tiles})`);
     // On a laptop: every row loads too, nothing is left faded out, and the round arrows move a row that is too long.
@@ -2113,6 +2122,170 @@ async function runChecks() {
     expect(locked.status === 429, 'after 5 wrong tries even the right code is refused: ' + show(locked));
     const again = await browser.call('POST', '/api/checkout/phone-code', { phone });
     expect(again.status === 429 && /30 seconds/.test(again.data.error), 'a new code waits 30 seconds: ' + show(again));
+  });
+
+
+  // ---------- The demo fixes (DEMO_FIXES.md): search, privacy, links, checkout, sellers, catalogue, grid ----------
+
+  await check('SEARCH', 'Search ranks and widens sensibly: "christmas" lists the Christmas items first, "pickles" and "achaar" find the pickles, "gift" finds only gift products, ?q= works like ?search=, and the suggestions answer in their shape', async () => {
+    const christmasIds = new Set((await db.all(`SELECT products.id FROM products JOIN categories ON categories.id = products.category_id
+      WHERE categories.name = 'Christmas'`)).map((row) => row.id));
+    const christmas = (await newBrowser().call('GET', '/api/products?search=christmas')).data.products;
+    const firstOnes = christmas.slice(0, 8);
+    expect(firstOnes.length === 8 && firstOnes.every((p) => christmasIds.has(p.id)), `the first results for "christmas" are Christmas items, got ${christmas.map((p) => p.name).slice(0, 8)}`);
+    expect(!christmas.some((p) => /ghee/i.test(p.name)), 'no ghee in a Christmas search');
+    for (const word of ['pickles', 'achaar']) {
+      const names = await searchNames({ search: word });
+      expect(names.includes('Green Chilli Pickle') && names.includes('Mango Pickle') && names.every((n) => /pickle/i.test(n)), `"${word}" finds the pickles, got ${names}`);
+    }
+    const gifts = (await newBrowser().call('GET', '/api/products?search=gift&limit=100')).data.products;
+    expect(gifts.length > 0 && gifts.every((p) => p.giftable === 1 || p.giftable === true || /gift/i.test(p.name + ' ' + p.category_name)), 'every "gift" result is a gift product');
+    const bySearch = (await searchNames({ search: 'pickle' })).join('|');
+    const byQ = (await searchNames({ q: 'pickle' })).join('|');
+    expect(byQ === bySearch && byQ.length > 0, '?q=pickle gives the same list as ?search=pickle');
+    expect((await searchNames({ search: '%' })).length === 0, '"%" finds nothing');
+    const suggest = await newBrowser().call('GET', '/api/search/suggest?q=pick');
+    const items = suggest.data.suggestions;
+    expect(suggest.status === 200 && Array.isArray(items) && items.length > 0 && items.length <= 5
+      && items.every((i) => ['category', 'shop', 'product'].includes(i.type) && i.label && /^\/[a-z]/.test(i.url)), `the suggestions have type, label and a local url, got ${show(suggest)}`);
+    expect((await newBrowser().call('GET', '/api/search/suggest?q=p')).data.suggestions.length === 0, 'one letter gives no suggestions');
+  });
+
+  await check('PRIVACY', 'A payment is reached only by its random id: the numeric id gives 404, and the FakePay page data has no tracking link, name or address', async () => {
+    const order = await placeOnlineOrder([await cartLine('Clay Planter', 1)]);
+    expect(order.answer.status === 201 && /^[a-f0-9]{32}$/.test(order.paymentId), `the payment id is 32 random letters, got ${show(order.answer)}`);
+    const rowId = (await db.get('SELECT id FROM payments WHERE public_id = ?', order.paymentId)).id;
+    expect((await newBrowser().call('GET', `/api/pay/fake/${rowId}`)).status === 404, 'the numeric payment id gives 404 (API)');
+    expect((await newBrowser().call('GET', `/pay/fake/${rowId}`)).status === 404, 'the numeric payment id gives 404 (page)');
+    expect((await newBrowser().call('GET', `/api/pay/fake/${'f'.repeat(32)}`)).status === 404, 'an unknown random id gives 404');
+    const info = await newBrowser().call('GET', `/api/pay/fake/${order.paymentId}`);
+    const text = JSON.stringify(info.data);
+    expect(info.status === 200 && !text.includes(order.token) && !text.includes('/track/') && !text.includes('ZZ Check Customer') && !text.includes('ZZ Check Street') && !text.includes('9000000990'),
+      `the payment data holds no token, link, name, phone or address, got ${text}`);
+    await payWithFakePay(order.paymentId, 'fail'); // tidy up: its stock comes back
+  });
+
+  await check('SITEURL', 'robots.txt and the sitemap use SITE_URL when it is set (never localhost), else the address the visitor used', async () => {
+    const viaHost = await newBrowser().call('GET', '/robots.txt', undefined, { 'X-Forwarded-Host': 'zz-shop.example.test' });
+    expect(String(viaHost.data).includes('Sitemap: https://zz-shop.example.test/sitemap.xml'), `robots.txt follows the visitor's host, got ${String(viaHost.data).slice(-80)}`);
+    await stopServer();
+    await startServer('', { SITE_URL: 'https://zz-bazaar.example.test' });
+    try {
+      const robots = String((await newBrowser().call('GET', '/robots.txt')).data);
+      const sitemap = String((await newBrowser().call('GET', '/sitemap.xml')).data);
+      const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+      expect(robots.includes('Sitemap: https://zz-bazaar.example.test/sitemap.xml') && !robots.includes('localhost'), `robots.txt uses SITE_URL, got ${robots}`);
+      expect(locs.length > 50 && locs.every((loc) => loc.startsWith('https://zz-bazaar.example.test/')), 'every sitemap address uses SITE_URL');
+      expect(!sitemap.includes('localhost'), 'the sitemap never says localhost');
+    } finally {
+      await stopServer();
+      await startServer();
+    }
+  });
+
+  await check('SEO', 'A product page has a canonical link, og:image (a full address) and Product JSON-LD; a wrong slug moves to the right one with 301 and keeps the ?query', async () => {
+    const id = await productId('Green Chilli Pickle');
+    const html = String((await newBrowser().call('GET', `/product/${id}-green-chilli-pickle`)).data);
+    expect(new RegExp(`<link rel="canonical" href="https?://[^"]+/product/${id}-green-chilli-pickle">`).test(html), 'the canonical link points at the clean address');
+    expect(/<meta property="og:image" content="https?:\/\/[^"]+"/.test(html), 'og:image is a full address');
+    const json = (html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/) || [])[1];
+    let data = null;
+    try { data = JSON.parse(json); } catch (e) { data = null; }
+    expect(data && data['@type'] === 'Product' && data.name === 'Green Chilli Pickle' && data.offers && data.offers.priceCurrency === 'INR', `the page has Product JSON-LD, got ${String(json).slice(0, 120)}`);
+    const moved = await newBrowser().call('GET', `/product/${id}-not-the-right-slug?utm=zz`);
+    const to = moved.headers.get('location') || '';
+    expect(moved.status === 301 && to.endsWith(`/product/${id}-green-chilli-pickle?utm=zz`), `a wrong slug moves with 301 and keeps the query, got ${moved.status} ${to}`);
+  });
+
+  await check('VALIDATE', 'Checkout refuses a phone like 0000000000, an address of one letter over and over and a 5-digit PIN, and lists every wrong field at once; nothing is saved', async () => {
+    const ordersBefore = await count('SELECT COUNT(*) AS n FROM customer_orders');
+    const items = [await cartLine('Hot Chilli Sauce', 1)];
+    const each = [[{ phone: '0000000000' }, 'phone'], [{ house: 'aaaaaaaaaaaa' }, 'house'], [{ street: 'aaaaaaaaaaaa' }, 'street'], [{ pin: '56000' }, 'pin'], [{ state: 'Atlantis' }, 'state']];
+    for (const [change, field] of each) {
+      const answer = await newBrowser().call('POST', '/api/checkout', zzCheckout(items, change));
+      expect(answer.status === 400 && answer.data.fields && answer.data.fields[field], `${JSON.stringify(change)} is refused on the ${field} field, got ${show(answer)}`);
+    }
+    const all = await newBrowser().call('POST', '/api/checkout', zzCheckout(items, { phone: '0000000000', house: 'aaaaaaaaaaaa', pin: '56000', email: 'nope' }));
+    const fields = Object.keys((all.data && all.data.fields) || {});
+    expect(all.status === 400 && ['phone', 'house', 'pin', 'email'].every((f) => fields.includes(f)), `every wrong field comes back together, got ${fields}`);
+    const plus91 = await newBrowser().call('POST', '/api/checkout/phone-code', { phone: '+91 98765-43210' });
+    expect(plus91.status === 200, `+91 with spaces and dashes is a good mobile number, got ${show(plus91)}`);
+    expect((await count('SELECT COUNT(*) AS n FROM customer_orders')) === ordersBefore, 'nothing is saved');
+  });
+
+  await check('FREESHIP', 'A shop ships free when its items come to exactly its free-shipping limit (and charges below it), in the bag and in the saved order', async () => {
+    const exact = await placeOrder([await cartLine('ZZ Limit 499 Paste', 1)]);
+    const saved = await db.get('SELECT shipping_total, grand_total FROM customer_orders WHERE tracking_token = ?', exact.token);
+    expect(exact.answer.status === 201 && saved.shipping_total === 0 && saved.grand_total === 49900, `exactly Rs 499 is charged Rs 499 with free shipping, got ${show(exact.answer)}`);
+    const under = await newBrowser().call('POST', '/api/cart', { items: [await cartLine('ZZ Limit 498.99 Paste', 1)] });
+    expect(under.data.groups[0].shipping === 4000, 'one paisa under the limit pays the shipping');
+  });
+
+  await check('PAYOUTDETAILS', 'A seller saves payout details; a bad IFSC and PAN are refused together; customers never see them; the admin sees the account only as "ending 9012"', async () => {
+    const good = { payout_name: 'ZZ Pantry Owner', payout_account: '123456789012', payout_ifsc: 'SBIN0001234', pan: 'ABCDE1234F',
+      pickup_address: '12 ZZ Check Street, Jaipur', pickup_pin: '302001' };
+    const saved = await state.pantry.call('PUT', '/api/seller/payout-details', good);
+    expect(saved.status === 200, `good payout details are saved, got ${show(saved)}`);
+    const bad = await state.pantry.call('PUT', '/api/seller/payout-details', { ...good, payout_ifsc: 'SBIN1234', pan: 'ABC12' });
+    expect(bad.status === 400 && /IFSC/.test(bad.data.error) && /PAN/.test(bad.data.error), `a bad IFSC and PAN are refused together, got ${show(bad)}`);
+    expect((await db.get("SELECT payout_ifsc FROM sellers WHERE shop_name = 'Chilli Lane Pantry'")).payout_ifsc === 'SBIN0001234', 'a refused form changes nothing');
+    expect((await newBrowser().call('PUT', '/api/seller/payout-details', good)).status === 401, 'a visitor gets 401');
+    expect((await state.admin.call('PUT', '/api/seller/payout-details', good)).status === 403, 'the admin cannot save a seller\'s details (403)');
+    const pickle = await productId('Green Chilli Pickle');
+    for (const address of ['/api/shops', '/api/store/chilli-lane-pantry', '/api/products?shop=chilli-lane-pantry&limit=100', `/api/products/${pickle}`, '/api/home', '/api/home/rows?offset=0&limit=12', '/api/search/suggest?q=chilli']) {
+      const text = JSON.stringify((await newBrowser().call('GET', address)).data);
+      expect(!/123456789012|ABCDE1234F|SBIN0001234|payout_|302001/.test(text), `${address} shows no payout details`);
+    }
+    const shops = (await state.admin.call('GET', '/api/admin/shops?tab=active')).data;
+    const row = JSON.stringify(shops).includes('123456789012') ? null : (shops.shops || []).find((s) => s.shop_name === 'Chilli Lane Pantry');
+    expect(row && row.payout_details && row.payout_details.account === 'ending 9012', `the admin sees the account masked, got ${JSON.stringify(row && row.payout_details)}`);
+  });
+
+  await check('PENDING', 'A pending seller saves shop settings and adds a draft product, and no customer answer, page, bag or sitemap shows it', async () => {
+    const shop = await signUpShop('ZZ Pending Drafts', 'zz-drafts@check.test', '9000000961');
+    const settings = await shop.call('PUT', '/api/seller/shop', { shop_name: 'ZZ Pending Drafts', city: 'ZZ Town', description: 'ZZ drafts', shipping_fee: '40', free_shipping_over: '500', dispatch_days: '2', return_days: '7' });
+    expect(settings.status === 200 && settings.data.shop.city === 'ZZ Town', `a pending shop saves its settings, got ${show(settings)}`);
+    const added = await shop.call('POST', '/api/seller/products', await zzProduct('ZZ Draft Vase'));
+    expect(added.status === 201, `a pending shop adds a draft, got ${show(added)}`);
+    const id = await productId('ZZ Draft Vase');
+    const slug = (await db.get("SELECT slug FROM sellers WHERE shop_name = 'ZZ Pending Drafts'")).slug;
+    expect((await searchNames({ search: 'ZZ Draft Vase' })).length === 0, 'search does not show the draft');
+    expect((await newBrowser().call('GET', `/api/products/${id}`)).status === 404, 'the product answer is 404');
+    expect((await newBrowser().call('GET', `/product/${id}-zz-draft-vase`)).status === 404, 'the product page is 404');
+    expect((await newBrowser().call('GET', `/api/store/${slug}`)).status === 404, 'the shop answer is 404');
+    const bag = await newBrowser().call('POST', '/api/cart', { items: [{ product_id: id, quantity: 1 }] });
+    expect(bag.data.problems && bag.data.problems.length === 1 && (bag.data.groups || []).length === 0, 'the bag refuses it');
+    const order = await placeOrder([{ product_id: id, quantity: 1 }]);
+    expect(order.answer.status === 400, 'it cannot be bought, even directly');
+    const sitemap = String((await newBrowser().call('GET', '/sitemap.xml')).data);
+    expect(!sitemap.includes(`/product/${id}-`) && !sitemap.includes(`/store/${slug}`), 'the sitemap leaves it out');
+    const rows = JSON.stringify((await newBrowser().call('GET', '/api/home/rows?offset=0&limit=30')).data);
+    expect(!rows.includes('ZZ Draft Vase'), 'the home rows leave it out');
+  });
+
+  await check('CATEGORIES', 'The merged catalogue: old category addresses move to their new category with 301, retired categories are never listed, and an old category filter still lists the new one', async () => {
+    for (const [old, now] of [['food-and-spices', 'pantry-and-spices'], ['clothing', 'clothing-and-accessories'], ['pet-care', 'kids-and-pets'], ['gifts-and-crafts', 'gifts-and-festive']]) {
+      const moved = await newBrowser().call('GET', '/category/' + old);
+      expect(moved.status === 301 && (moved.headers.get('location') || '').endsWith('/category/' + now), `/category/${old} moves to /category/${now}, got ${moved.status} ${moved.headers.get('location')}`);
+    }
+    const retired = ['food-and-spices', 'clothing', 'pet-care', 'gifts-and-crafts', 'fresh-and-organic', 'stationery-and-prints'];
+    const listed = (await newBrowser().call('GET', '/api/categories')).data.categories.map((c) => c.slug);
+    expect(retired.every((slug) => !listed.includes(slug)), `no retired category is listed, got ${listed}`);
+    const sitemap = String((await newBrowser().call('GET', '/sitemap.xml')).data);
+    expect(retired.every((slug) => !sitemap.includes(`/category/${slug}<`)), 'the sitemap lists no retired category');
+    const pets = (await newBrowser().call('GET', '/api/products?category=pet-care')).data;
+    expect(pets.category && pets.category.slug === 'kids-and-pets' && pets.products.length > 0, 'an old ?category=pet-care lists Kids and pets');
+  });
+
+  await check('GRID', 'A category page and a shop page open on a grid of many product cards at once (the carousel is behind a link), in a real browser at 390 pixels', async () => {
+    const report = await measureInChrome(['/category/christmas', '/store/terracotta-corner', '/category/christmas?view=carousel'], 390, 844);
+    const [category, store, carousel] = report;
+    expect(category.cards >= 8, `the category page shows a grid of cards, got ${category.cards}`);
+    expect(store.cards >= 20, `the shop page shows all its cards at once, got ${store.cards}`);
+    expect(category.scrollWidth <= category.width && store.scrollWidth <= store.width, 'no sideways scrolling');
+    expect(carousel.cards === 0 || carousel.cards < category.cards, 'the carousel view is a different view');
+    const js = fs.readFileSync(path.join(__dirname, 'public', 'category.js'), 'utf8');
+    expect(js.includes("'carousel'"), 'the carousel stays behind ?view=carousel');
   });
 
   await check('X1', 'The season is on inside its dates (1 to 26 December, until 23:59) and off outside them, by itself, with no deploy', async () => {

@@ -11,13 +11,22 @@ const { firstStatusFor, logFirstStatus } = require('../orderStatus');
 const mail = require('../mail');
 const payments = require('../payments');
 const { currentSeason } = require('../seasons');
-const { phoneIsChecked } = require('./payments');
+const { phoneIsChecked, readMobileNumber } = require('./payments');
 
 const router = express.Router();
 const { HttpError } = auth;
 
 const MOST_LINES = 50;        // the most different products one cart may hold
 const MOST_OF_ONE_PRODUCT = 20; // quantity is 1 to 20
+
+// India's 28 states and 8 union territories: the State list on the checkout page, and the only states the server takes.
+const INDIAN_STATES = [
+  'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh', 'Chhattisgarh',
+  'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir',
+  'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya',
+  'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
+  'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+];
 
 // Prices a cart for the cart and checkout pages: the products grouped by shop, each shop's shipping and totals,
 // and the grand total. Products that cannot be bought come back in "problems", each with a message naming the product.
@@ -31,13 +40,18 @@ router.post('/api/cart', async (req, res) => {
 // What the checkout page may offer: Cash on delivery while the admin has it switched on. Paying online comes in sector 4.
 router.get('/api/checkout/options', async (req, res) => {
   const season = await currentSeason();
-  res.json({ cod_enabled: await codIsSwitchedOn(), online_enabled: true, provider: payments.PROVIDER, gift_options: Boolean(season), season: season ? season.key : null });
+  res.json({ cod_enabled: await codIsSwitchedOn(), online_enabled: true, provider: payments.PROVIDER, gift_options: Boolean(season),
+    season: season ? season.key : null, states: INDIAN_STATES });
 });
 
 // Places an order: one customer order with one seller order per shop. Answers with the order code and the tracking link.
+// Problems with the customer's details all come back at once: 400 { error, fields: { phone: '...', pin: '...' } }.
 router.post('/api/checkout', async (req, res) => {
   const body = req.body || {};
-  const customer = readCustomerDetails(body);
+  const { customer, fields } = readCustomerDetails(body);
+  if (Object.keys(fields).length > 0) {
+    return res.status(400).json({ error: 'Please check the details marked below.', fields });
+  }
   const paymentMethod = await readPaymentMethod(body.payment_method);
   if (paymentMethod === 'cod' && !(await phoneIsChecked(customer.phone, body.phone_token))) {
     throw new HttpError(400, 'Please check your phone with the code we send, then place the order.');
@@ -74,19 +88,39 @@ async function readGifts(value) {
   return gifts;
 }
 
-// Name, 10-digit phone, email and address. Throws a plain message for the first problem.
+// Name, mobile number, email and the delivery address in parts. Returns { customer, fields }: fields holds one plain
+// message per field that is wrong (all of them at once), and is empty when everything is right. The address parts are
+// joined into one text (customer_orders.address), which emails, the seller's orders and the tracking page show.
 function readCustomerDetails(body) {
-  const name = auth.cleanText(body.customer_name).replace(/\s+/g, ' ');
-  if (name.length < 2 || name.length > 60) throw new HttpError(400, 'Please enter your name (2 to 60 characters).');
-  const phone = auth.cleanPhone(body.phone);
-  if (!auth.isValidPhone(phone)) throw new HttpError(400, 'Phone must be exactly 10 digits. Type your mobile number without +91.');
+  const fields = {};
+  const oneLine = (value) => auth.cleanText(value).replace(/\s+/g, ' ');
+  const name = oneLine(body.customer_name);
+  if (name.length < 2 || name.length > 60) fields.customer_name = 'Enter your name (2 to 60 characters).';
+  const phone = readMobileNumber(body.phone);
+  if (!phone) fields.phone = 'Enter a 10-digit mobile number that starts with 6, 7, 8 or 9.';
   const email = auth.cleanEmail(body.email);
-  if (!auth.isValidEmail(email)) throw new HttpError(400, 'Please enter a valid email, like name@example.com.');
-  const address = auth.cleanText(body.address).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n');
-  if (address.length < 10 || address.length > 300) {
-    throw new HttpError(400, 'Please enter your full delivery address (10 to 300 characters).');
-  }
-  return { name, phone, email, address };
+  if (!auth.isValidEmail(email)) fields.email = 'Enter a valid email, like name@example.com.';
+  const house = oneLine(body.house);
+  if (!looksLikeAddressPart(house, 2, 100)) fields.house = 'Enter your house or flat number and building (2 to 100 characters).';
+  const street = oneLine(body.street);
+  if (!looksLikeAddressPart(street, 2, 100)) fields.street = 'Enter your street or area (2 to 100 characters).';
+  const city = oneLine(body.city);
+  if (!looksLikeAddressPart(city, 2, 60) || !/^[\p{L}][\p{L} .'-]*$/u.test(city)) fields.city = 'Enter your town or city (2 to 60 letters).';
+  const state = oneLine(body.state);
+  if (!INDIAN_STATES.includes(state)) fields.state = 'Choose your state or union territory.';
+  const pin = auth.cleanText(body.pin).replace(/\s/g, '');
+  if (!/^[1-9]\d{5}$/.test(pin)) fields.pin = 'Enter your 6-digit PIN code (it does not start with 0).';
+  const address = `${house}, ${street}\n${city}, ${state} ${pin}`;
+  return { customer: { name, phone, email, address }, fields };
+}
+
+// True for an address part of the right length that has a letter or digit and is not one character over and over
+// ("aaaaaaaa" or "........").
+function looksLikeAddressPart(text, min, max) {
+  if (text.length < min || text.length > max) return false;
+  if (!/[\p{L}\p{N}]/u.test(text)) return false;
+  const squeezed = text.replace(/\s/g, '');
+  return squeezed.length < 4 || !/^(.)\1+$/u.test(squeezed);
 }
 
 // "cod" (Cash on delivery, only while the admin has it switched on). Paying online comes in sector 4.
@@ -174,6 +208,7 @@ async function priceCart(lines, gifts = {}) {
     group.lines.push({
       product_id: product.id, name: product.name, photo_url: photoUrl(product.photo),
       unit_price: product.price, quantity: line.quantity, line_total: lineTotal,
+      ...mostThatCanBeBought(product),
     });
     group.items_total += lineTotal;
   }
@@ -193,10 +228,17 @@ async function priceCart(lines, gifts = {}) {
     grand_total: itemsTotal + shippingTotal + giftWrapTotal };
 }
 
+// How many of this product one order may hold: { max, max_reason }. max_reason is 'stock' when fewer than 20 are in
+// stock (the bag then says "Only N available"), else 'order' ("Max 20 per order"). A stock above 20 is never told.
+function mostThatCanBeBought(product) {
+  if (product.stock < MOST_OF_ONE_PRODUCT) return { max: product.stock, max_reason: 'stock' };
+  return { max: MOST_OF_ONE_PRODUCT, max_reason: 'order' };
+}
+
 // A product with its shop's details, or undefined.
 async function findProductForCart(productId) {
   return db.get(`
-    SELECT products.id, products.name, COALESCE(NULLIF(products.photo, ''), (SELECT cat.photo FROM categories cat WHERE cat.id = products.category_id)) AS photo, products.price, products.stock,
+    SELECT products.id, products.name, NULLIF(products.photo, '') AS photo, products.price, products.stock,
            products.active, products.deleted, products.hidden, products.seller_id,
            sellers.shop_name, sellers.slug AS shop_slug, sellers.city AS shop_city, sellers.status AS shop_status,
            sellers.shipping_fee, sellers.free_shipping_over, sellers.dispatch_days, sellers.gift_wrap_price

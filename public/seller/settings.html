@@ -36,7 +36,7 @@
           <div class="hint">0 means free shipping on every order.</div>
         </div>
         <div class="field">
-          <label for="free-over">Free shipping when your items come to more than (rupees)</label>
+          <label for="free-over">Free delivery when a customer's items come to this or more (rupees)</label>
           <input id="free-over" type="text" inputmode="decimal" maxlength="9" placeholder="Leave empty for never">
         </div>
         <div class="field">
@@ -55,6 +55,51 @@
       </div>
       <div id="form-message" class="message" role="alert"></div>
       <button type="submit" id="save-button">Save settings</button>
+    </form>
+
+    <form id="payout-form" class="card hidden" novalidate aria-labelledby="payout-title">
+      <h2 id="payout-title">Payouts</h2>
+      <p class="muted">Where we send your money and where couriers pick up your parcels. Only you and the admin see these; customers never do. Paid every Monday for orders delivered the week before, minus the commission.</p>
+      <div class="form-grid">
+        <div class="field wide">
+          <label for="payout-name">Account holder name</label>
+          <input id="payout-name" type="text" maxlength="60" autocomplete="name" required>
+          <div class="hint">As it is written at your bank.</div>
+        </div>
+        <div class="field">
+          <label for="payout-upi">UPI ID</label>
+          <input id="payout-upi" type="text" maxlength="60" autocapitalize="none" spellcheck="false" placeholder="name@bank">
+          <div class="hint">Give a UPI ID, or a bank account with its IFSC (or both).</div>
+        </div>
+        <div class="field">
+          <label for="payout-account">Bank account number</label>
+          <input id="payout-account" type="text" inputmode="numeric" maxlength="22" autocomplete="off" spellcheck="false">
+          <div class="hint">9 to 18 digits.</div>
+        </div>
+        <div class="field">
+          <label for="payout-ifsc">IFSC</label>
+          <input id="payout-ifsc" type="text" maxlength="11" autocapitalize="characters" spellcheck="false" placeholder="SBIN0001234">
+        </div>
+        <div class="field">
+          <label for="pan">PAN</label>
+          <input id="pan" type="text" maxlength="10" autocapitalize="characters" spellcheck="false" placeholder="ABCDE1234F" required>
+        </div>
+        <div class="field">
+          <label for="gstin">GSTIN (optional)</label>
+          <input id="gstin" type="text" maxlength="15" autocapitalize="characters" spellcheck="false" placeholder="22ABCDE1234F1Z5">
+        </div>
+        <div class="field wide">
+          <label for="pickup-address">Pickup address</label>
+          <textarea id="pickup-address" rows="2" maxlength="300" autocomplete="street-address" required></textarea>
+          <div class="hint">Where couriers collect your parcels.</div>
+        </div>
+        <div class="field">
+          <label for="pickup-pin">PIN code</label>
+          <input id="pickup-pin" type="text" inputmode="numeric" maxlength="6" autocomplete="postal-code" placeholder="302001" required>
+        </div>
+      </div>
+      <div id="payout-message" class="message" role="alert"></div>
+      <button type="submit" id="payout-save">Save payout details</button>
     </form>
   </main>
 

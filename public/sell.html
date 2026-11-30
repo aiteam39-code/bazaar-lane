@@ -11,34 +11,73 @@
 <body>
   <header class="site-header" data-customer-header></header>
 
-  <main class="shop-main narrow-wide">
-    <section class="hero">
-      <h1>Sell what you make, to buyers across India</h1>
-      <p>Your own shop on Bazaar Lane, with your name, your prices and your stock. Buyers fill one bag from many shops and pay once; we send you your part of every order.</p>
+  <main class="shop-main sell-main">
+    <section class="sell-hero" aria-labelledby="sell-title">
+      <div class="sell-hero-words">
+        <h1 id="sell-title">Sell what you make, to buyers across India</h1>
+        <p>Your own shop on Bazaar Lane, with your name, your prices and your stock. Buyers fill one bag from many shops and pay once; we send you your part of every order.</p>
+        <p><a class="button accent" href="/seller/signup.html">Start selling</a></p>
+        <p class="small muted">No monthly fee. We only earn a commission when you sell.</p>
+      </div>
+      <img id="sell-photo" class="sell-hero-photo hidden" alt="" width="480" height="600">
     </section>
+
+    <section class="card" aria-labelledby="paid-title">
+      <h2 id="paid-title">How you get paid</h2>
+      <p id="schedule-line">Paid every Monday for orders delivered the week before, minus the commission.</p>
+      <ol id="example" class="sell-example hidden" aria-label="A worked example">
+        <li><span class="sell-example-value" id="example-order"></span><span class="small muted">order</span></li>
+        <li aria-hidden="true" class="sell-example-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg></li>
+        <li><span class="sell-example-value" id="example-commission"></span><span class="small muted" id="example-rate">commission</span></li>
+        <li aria-hidden="true" class="sell-example-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg></li>
+        <li><span class="sell-example-value" id="example-to-you"></span><span class="small muted">to you</span></li>
+      </ol>
+      <p id="commission-line" class="small muted">A commission on each sale.</p>
+      <p id="early-bird-line" class="offer-note hidden"></p>
+    </section>
+
+    <section aria-labelledby="steps-title">
+      <h2 id="steps-title">Three steps</h2>
+      <ol class="sell-steps">
+        <li class="card">
+          <span class="sell-step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 6v12M6 12h12"/></svg></span>
+          <h3>Sign up</h3>
+          <p>Your shop name, email and phone. It takes two minutes.</p>
+        </li>
+        <li class="card">
+          <span class="sell-step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/></svg></span>
+          <h3>Get approved</h3>
+          <p>We check every new shop, usually within a day. Add your products as drafts meanwhile.</p>
+        </li>
+        <li class="card">
+          <span class="sell-step-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></span>
+          <h3>Start selling</h3>
+          <p>Your products go live. Accept orders, pack, ship and get paid every Monday.</p>
+        </li>
+      </ol>
+    </section>
+
     <section class="card" aria-labelledby="why-title">
       <h2 id="why-title">Why sell here</h2>
       <ul class="facts">
-        <li>No monthly fee. We only earn a commission when you sell.</li>
-        <li>You set your own shipping fee, free-shipping limit, dispatch days and return window.</li>
+        <li>You set your own prices, shipping fee, free-shipping limit, dispatch days and return window.</li>
         <li>Verified reviews from real buyers help new customers trust you.</li>
         <li>Online payments and cash on delivery, with every rupee shown on your Earnings page.</li>
       </ul>
     </section>
-    <section class="card" aria-labelledby="steps-title">
-      <h2 id="steps-title">Three steps</h2>
-      <ol class="numbered">
-        <li><strong>Sign up</strong> with your shop name, email and phone.</li>
-        <li><strong>Get approved.</strong> We check every new shop, usually within a day.</li>
-        <li><strong>Add your products</strong> with photos, prices and stock, and start selling.</li>
-      </ol>
+
+    <figure class="card sell-quote">
+      <blockquote>
+        <p>We paint every coaster and tray by hand in Madhubani. Here we set our own prices, and buyers from other cities find us next to other makers.</p>
+      </blockquote>
+      <figcaption><a href="/store/mithila-rang">Mithila Rang, Madhubani</a> <span class="muted">(one of our sample shops)</span></figcaption>
+    </figure>
+
+    <section class="card sell-end" aria-labelledby="end-title">
+      <h2 id="end-title">Ready to open your shop?</h2>
+      <p>Sign up now; we check new shops usually within a day.</p>
+      <p><a class="button" href="/seller/signup.html">Start selling</a></p>
     </section>
-    <section class="card" aria-labelledby="fees-title">
-      <h2 id="fees-title">What it costs</h2>
-      <p id="commission-line">A commission on each sale.</p>
-      <p id="early-bird-line" class="offer-note hidden"></p>
-    </section>
-    <p><a class="button accent" href="/seller/signup.html">Start selling</a></p>
   </main>
 
   <footer class="site-footer" data-customer-footer></footer>

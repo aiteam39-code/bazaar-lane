@@ -50,15 +50,17 @@ function sameSignature(a, b) {
 
 // Starts the payment of one customer order (its grand total). Returns { paymentId, provider, payUrl } for FakePay,
 // or { paymentId, provider, razorpay: { key, order_id, amount, currency, name } } for Razorpay's checkout.
+// paymentId is the payment's PUBLIC id: 32 random hex letters, so nobody can guess another payment's address.
 async function createPayment(customerOrderId) {
   const order = await db.get('SELECT * FROM customer_orders WHERE id = ?', customerOrderId);
-  const paymentId = Number((await db.run(`
-    INSERT INTO payments (customer_order_id, provider, provider_ref, amount, status, created_at)
-    VALUES (?, ?, NULL, ?, 'created', ?)`, order.id, PROVIDER, order.grand_total, nowIso())).lastInsertRowid);
+  const publicId = crypto.randomBytes(16).toString('hex');
+  const rowId = Number((await db.run(`
+    INSERT INTO payments (customer_order_id, provider, provider_ref, amount, status, created_at, public_id)
+    VALUES (?, ?, NULL, ?, 'created', ?, ?)`, order.id, PROVIDER, order.grand_total, nowIso(), publicId)).lastInsertRowid);
   if (PROVIDER === 'fake') {
     const ref = 'fake_order_' + crypto.randomBytes(8).toString('hex');
-    await db.run('UPDATE payments SET provider_ref = ? WHERE id = ?', ref, paymentId);
-    return { paymentId, provider: 'fake', payUrl: `/pay/fake/${paymentId}` };
+    await db.run('UPDATE payments SET provider_ref = ? WHERE id = ?', ref, rowId);
+    return { paymentId: publicId, provider: 'fake', payUrl: `/pay/fake/${publicId}` };
   }
   let razorpayOrder;
   try {
@@ -66,12 +68,12 @@ async function createPayment(customerOrderId) {
       amount: order.grand_total, currency: 'INR', receipt: order.code, notes: { order_code: order.code },
     });
   } catch (err) {
-    await stopUnpaidOrder(await findPayment(paymentId), 'Online payment could not be started.');
+    await stopUnpaidOrder(await findPayment(publicId), 'Online payment could not be started.');
     throw new HttpError(502, 'Online payment is not reachable right now. Try again, or choose Cash on delivery.');
   }
-  await db.run('UPDATE payments SET provider_ref = ? WHERE id = ?', razorpayOrder.id, paymentId);
+  await db.run('UPDATE payments SET provider_ref = ? WHERE id = ?', razorpayOrder.id, rowId);
   return {
-    paymentId,
+    paymentId: publicId,
     provider: 'razorpay',
     razorpay: { key: KEY_ID, order_id: razorpayOrder.id, amount: order.grand_total, currency: 'INR', name: order.code },
   };
@@ -79,24 +81,31 @@ async function createPayment(customerOrderId) {
 
 // ---------- FakePay: the pretend provider ----------
 
-// What the FakePay page shows: the amount and the order code (only for a payment still waiting).
-async function fakePaymentInfo(paymentId) {
-  const payment = await findPayment(paymentId);
+// What the FakePay page shows: the amount, the payment's status and the order code. Nothing private: no tracking
+// link, no name, no address (anyone holding the address of this page could ask for it).
+async function fakePaymentInfo(publicId) {
+  const payment = await findFakePayment(publicId);
+  const order = await db.get('SELECT code FROM customer_orders WHERE id = ?', payment.customer_order_id);
+  return { amount: payment.amount, status: payment.status, code: order.code };
+}
+
+// A FakePay payment by its public id, or a 404. FakePay only works while no Razorpay keys are set.
+async function findFakePayment(publicId) {
+  if (PROVIDER !== 'fake') throw new HttpError(404, 'That payment does not exist.');
+  const payment = await findPayment(publicId);
   if (payment.provider !== 'fake') throw new HttpError(404, 'That payment does not exist.');
-  const order = await db.get('SELECT code, tracking_token FROM customer_orders WHERE id = ?', payment.customer_order_id);
-  return { amount: payment.amount, status: payment.status, code: order.code, tracking_url: '/track/' + order.tracking_token };
+  return payment;
 }
 
 // FakePay "processes" the payment and hands back a signed result, like a real provider would.
 // outcome: 'upi' or 'card' (paid) or 'fail'. The signature uses the server's secret, so nobody can make one up.
-async function fakeProviderResult(paymentId, outcome) {
-  const payment = await findPayment(paymentId);
-  if (payment.provider !== 'fake') throw new HttpError(404, 'That payment does not exist.');
+async function fakeProviderResult(publicId, outcome) {
+  const payment = await findFakePayment(publicId);
   if (!['upi', 'card', 'fail'].includes(outcome)) throw new HttpError(400, 'Please choose UPI, card or fail.');
   const status = outcome === 'fail' ? 'failed' : 'paid';
   const paidRef = `fake_${outcome}_${crypto.randomBytes(8).toString('hex')}`;
   const text = `${payment.id}|${payment.provider_ref}|${paidRef}|${status}`;
-  return { payment_id: payment.id, order_ref: payment.provider_ref, paid_ref: paidRef, status, signature: sign(await fakeSecret(), text) };
+  return { payment_id: payment.public_id, order_ref: payment.provider_ref, paid_ref: paidRef, status, signature: sign(await fakeSecret(), text) };
 }
 
 // ---------- 2. Verify a payment (on the server) ----------
@@ -110,6 +119,7 @@ async function verifyPayment(result) {
   let status;
   let paidRef;
   if (payment.provider === 'fake') {
+    if (PROVIDER !== 'fake') throw new HttpError(404, 'That payment does not exist.'); // no FakePay while real keys are set
     status = body.status === 'paid' ? 'paid' : body.status === 'failed' ? 'failed' : null;
     paidRef = typeof body.paid_ref === 'string' ? body.paid_ref : '';
     const expected = sign(await fakeSecret(), `${payment.id}|${payment.provider_ref}|${paidRef}|${status}`);
@@ -256,12 +266,23 @@ async function findPart(sql, sellerOrderId) {
   return isRowId(id) ? db.get(sql, id) : undefined;
 }
 
-// The payment with this id, or a 404.
-async function findPayment(idValue) {
-  const id = Number(idValue);
-  const payment = isRowId(id) ? await db.get('SELECT * FROM payments WHERE id = ?', id) : null;
+// The payment with this PUBLIC id (32 hex letters), or a 404. A counting id like 7 is never accepted.
+async function findPayment(publicId) {
+  const looksRight = typeof publicId === 'string' && /^[a-f0-9]{32}$/.test(publicId);
+  const payment = looksRight ? await db.get('SELECT * FROM payments WHERE public_id = ?', publicId) : null;
   if (!payment) throw new HttpError(404, 'That payment does not exist.');
   return payment;
+}
+
+// True when this text looks like a payment's public id and that payment exists and uses FakePay (the page needs it).
+async function fakePaymentExists(publicId) {
+  try {
+    await findFakePayment(publicId);
+    return true;
+  } catch (err) {
+    if (err.status === 404) return false;
+    throw err;
+  }
 }
 
 // One call to Razorpay's API (test keys only), with the key as Basic auth. Resolves with the JSON answer.
@@ -299,4 +320,5 @@ module.exports = {
   cancelExpiredPayments,
   fakePaymentInfo,
   fakeProviderResult,
+  fakePaymentExists,
 };

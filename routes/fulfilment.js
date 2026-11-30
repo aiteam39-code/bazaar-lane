@@ -47,7 +47,8 @@ const SELLER_TABS = {
 // Seller: their OWN orders in one tab (New, To pack, Shipped, Done), never ones still waiting for payment, with the
 // customer's name, phone and address, the products, the totals, the "Ship by" date (LATE when it has passed), the
 // payment and any help request. A suspended shop still sees and fulfils its orders.
-router.get('/api/seller/orders', auth.requireSeller('active', 'suspended'), async (req, res) => {
+// A pending or rejected shop gets its (empty) list too, so its Orders page never asks for something bound to fail.
+router.get('/api/seller/orders', auth.requireSeller('active', 'suspended', 'pending', 'rejected'), async (req, res) => {
   const tab = Object.hasOwn(SELLER_TABS, req.query.tab) ? req.query.tab : 'new';
   const statuses = SELLER_TABS[tab];
   const rows = await db.all(`
@@ -260,6 +261,37 @@ router.post('/api/track/:token/parts/:partId/cancel', async (req, res) => {
   const money = refunded && !refunded.failed ? ' Your payment for it is being refunded.' : '';
   res.json({ ok: true, status: part.status, message: 'This part of your order is cancelled. Its items went back to the shop.' + money });
 });
+
+// "My orders": the status in words of each order this browser placed. The browser sends the tracking tokens it already
+// holds (at most 20); the answer has, in the same order, { code, state, words } or null for a token that is wrong.
+// Nothing else comes back (no name, address or items).
+router.post('/api/orders/status', async (req, res) => {
+  const tokens = Array.isArray((req.body || {}).tokens) ? req.body.tokens.slice(0, 20) : [];
+  const orders = [];
+  for (const token of tokens) {
+    const looksRight = typeof token === 'string' && /^[a-f0-9]{64}$/.test(token);
+    const order = looksRight ? await db.get('SELECT id, code, payment_method FROM customer_orders WHERE tracking_token = ?', token) : null;
+    orders.push(order ? { code: order.code, ...(await orderState(order)) } : null);
+  }
+  res.json({ orders });
+});
+
+// One customer order's state for "My orders": { state, words }. state is one of waiting, failed, cancelled, delivered,
+// paid or active; words is what the badge says.
+async function orderState(order) {
+  const statuses = (await db.all('SELECT status FROM seller_orders WHERE customer_order_id = ?', order.id)).map((row) => row.status);
+  const stopped = (status) => status === 'rejected' || status === 'cancelled';
+  const live = statuses.filter((status) => !stopped(status));
+  if (live.length > 0 && live.every((status) => status === 'pending_payment')) return { state: 'waiting', words: 'Waiting for payment' };
+  if (live.length === 0) {
+    const failed = order.payment_method === 'online'
+      && !(await db.get("SELECT 1 FROM payments WHERE customer_order_id = ? AND status = 'paid'", order.id));
+    return failed ? { state: 'failed', words: 'Payment failed' } : { state: 'cancelled', words: 'Cancelled' };
+  }
+  if (live.every((status) => status === 'delivered')) return { state: 'delivered', words: 'Delivered' };
+  if (order.payment_method === 'online' && live.every((status) => status === 'placed')) return { state: 'paid', words: 'Paid' };
+  return { state: 'active', words: 'In progress' };
+}
 
 // Admin: every customer order with its seller parts, newest first (read only for now).
 router.get('/api/admin/orders', auth.requireRole('admin'), async (req, res) => {

@@ -20,12 +20,14 @@ const SHOW_TEST_CODE = process.env.NODE_ENV !== 'production' || process.env.SHOW
 
 // ---------- FakePay (only used when no Razorpay keys are set) ----------
 
-// The FakePay page: the amount and three buttons (UPI, card, fail).
-router.get('/pay/fake/:id', async (req, res) => {
+// The FakePay page: the amount and three buttons (UPI, card, fail). Its address holds the payment's random public id;
+// any other address (a counting id like /pay/fake/7, or FakePay while Razorpay keys are set) gets the 404 page.
+router.get('/pay/fake/:id', async (req, res, next) => {
+  if (!(await payments.fakePaymentExists(req.params.id))) return next();
   await sendPage(res, 'pay.html', { title: pageTitle('Pay (test)'), description: 'A pretend payment page for testing.' });
 });
 
-// What the FakePay page shows.
+// What the FakePay page shows: only the amount, the status and the order code (no tracking link, name or address).
 router.get('/api/pay/fake/:id', async (req, res) => {
   res.json(await payments.fakePaymentInfo(req.params.id));
 });
@@ -36,6 +38,7 @@ router.post('/api/pay/fake/:id', async (req, res) => {
 });
 
 // The result of a payment (from FakePay or Razorpay's checkout) comes back here. Only a valid signature counts.
+// The tracking link goes back only here (and in the checkout answer): to the browser that is paying.
 router.post('/api/payments/verify', async (req, res) => {
   const result = await payments.verifyPayment(req.body || {});
   const paid = result.status === 'paid';
@@ -54,8 +57,8 @@ router.post('/api/payments/verify', async (req, res) => {
 // code is also printed in the server log and sent back as test_sms, so the page can show it marked as a test SMS.
 // A new code only after 30 seconds.
 router.post('/api/checkout/phone-code', async (req, res) => {
-  const phone = auth.cleanPhone((req.body || {}).phone);
-  if (!auth.isValidPhone(phone)) throw new HttpError(400, 'Phone must be exactly 10 digits. Type your mobile number without +91.');
+  const phone = readMobileNumber((req.body || {}).phone);
+  if (!phone) throw new HttpError(400, 'Enter a 10-digit mobile number that starts with 6, 7, 8 or 9.');
   const old = await db.get('SELECT sent_at FROM phone_codes WHERE phone = ?', phone);
   if (old && Date.now() - Date.parse(old.sent_at) < RESEND_SECONDS * 1000) {
     throw new HttpError(429, `A code was just sent. You can ask for a new one after ${RESEND_SECONDS} seconds.`);
@@ -81,7 +84,7 @@ router.post('/api/checkout/phone-code', async (req, res) => {
 // Wrong: "That code didn't match. N tries left."; after 5 wrong tries the code is locked and a new one is needed.
 router.post('/api/checkout/phone-verify', async (req, res) => {
   const body = req.body || {};
-  const phone = auth.cleanPhone(body.phone);
+  const phone = readMobileNumber(body.phone) || '';
   const code = String(body.code || '');
   const row = await db.get('SELECT * FROM phone_codes WHERE phone = ?', phone);
   if (!row || Date.parse(row.expires_at) < Date.now()) throw new HttpError(400, 'That code has run out. Ask for a new code.');
@@ -103,6 +106,12 @@ async function phoneIsChecked(phone, token) {
   const row = await db.get('SELECT verify_token, verified_until FROM phone_codes WHERE phone = ?', phone);
   return Boolean(row && row.verify_token && typeof token === 'string' && token === row.verify_token
     && Date.parse(row.verified_until) > Date.now());
+}
+
+// A 10-digit Indian mobile number (starts with 6, 7, 8 or 9), or null. Spaces, dashes and a leading +91 are allowed.
+function readMobileNumber(value) {
+  const phone = auth.cleanPhone(value).replace(/^\+91/, '');
+  return /^[6-9]\d{9}$/.test(phone) ? phone : null;
 }
 
 // The code is never saved, only its hash.
@@ -180,3 +189,4 @@ async function splitOf(customerOrderId) {
 
 module.exports = router;
 module.exports.phoneIsChecked = phoneIsChecked;
+module.exports.readMobileNumber = readMobileNumber;

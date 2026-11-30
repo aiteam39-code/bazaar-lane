@@ -1,9 +1,9 @@
 // store.js - one shop's page (/store/<shop address>): its name, city, rating, description, shipping and returns; a row of chips for the
-// categories it sells; and the chosen category's products turning on the 3D carousel (carousel.js), each with
-// Add to bag (a sold-out product shows a "Sold out" ribbon and no Add button). "See all as a list" shows the same
-// products as the kit's product cards. Picking another chip swings the new products in, without loading a new page.
-// A pending, rejected or suspended shop (or a wrong address) shows "This shop is not available".
-// The address says what to show: /store/<shop>?category=1 and ?view=list.
+// categories it sells; and the chosen category's products in a grid of the kit's product cards (the same cards as
+// search), each with Add to bag (a sold-out product says so and has no Add). "Turn the carousel" (?view=carousel)
+// shows the same products on the 3D ring (carousel.js) instead. Picking another chip shows its products without
+// loading a new page. A pending, rejected or suspended shop (or a wrong address) shows "This shop is not available".
+// The address says what to show: /store/<shop>?category=1 and ?view=carousel (?view=list is the grid, as before).
 
 const shopAddress = pagePathPart(2); // /store/chilli-lane-pantry -> "chilli-lane-pantry"
 let shopProducts = [];
@@ -12,7 +12,7 @@ let storeCarousel = null;
 // Asks the server for the shop and the products customers may see.
 async function loadShop() {
   const loading = document.getElementById('loading-cards');
-  showSkeletons(loading, 4); // a row of SkeletonCards while the shop loads
+  showSkeletons(loading, 8); // two rows of SkeletonCards while the shop loads
   try {
     const data = await api('GET', '/api/store/' + encodeURIComponent(shopAddress));
     loading.remove();
@@ -48,17 +48,17 @@ function returnsText(days) {
   return days === 0 ? 'No returns' : `Returns within ${days} days`;
 }
 
-// "Shipping ₹40, free over ₹499", or "Free shipping" when the fee is 0.
+// "Shipping ₹40, free delivery on ₹499 or more", or "Free shipping" when the fee is 0.
 function shippingText(shop) {
   if (shop.shipping_fee === 0) return 'Free shipping';
   if (shop.free_shipping_over === null) return `Shipping ${formatMoney(shop.shipping_fee)}`;
-  return `Shipping ${formatMoney(shop.shipping_fee)}, free over ${formatMoney(shop.free_shipping_over)}`;
+  return `Shipping ${formatMoney(shop.shipping_fee)}, free delivery on ${formatMoney(shop.free_shipping_over)} or more`;
 }
 
-// What the address asks for: one category (or all of them), and the carousel or the list.
+// What the address asks for: one category (or all of them), and the grid (the usual) or the carousel.
 function storeChoice() {
   const address = new URLSearchParams(location.search);
-  return { category: address.get('category') || '', asList: address.get('view') === 'list' };
+  return { category: address.get('category') || '', asList: address.get('view') !== 'carousel' };
 }
 
 // The categories this shop sells, with how many of its products are in each: [{ id, name, count }], by name.
@@ -72,7 +72,7 @@ function shopCategories() {
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Shows the chosen category: its chip highlighted, and its products on the carousel (or as a list).
+// Shows the chosen category: its chip highlighted, and its products in the grid (or on the carousel).
 function showChosenCategory(swing) {
   const choice = storeChoice();
   const categories = shopCategories();
@@ -94,17 +94,23 @@ function showChosenCategory(swing) {
   document.getElementById('no-products').classList.toggle('hidden', !choice.asList || products.length > 0);
 }
 
-// The chips: "All" and one for each category the shop sells, with its count. A plain click swings that category in.
+// The chips: "All" and one for each category the shop sells, with its count. A plain click shows that category.
 function showChips(categories, chosen) {
   const all = chipLink('All', '', shopProducts.length, !chosen);
   const chips = categories.map((category) => chipLink(category.name, category.id, category.count, chosen === category));
-  document.getElementById('shop-categories').replaceChildren(all, ...chips);
+  const strip = document.getElementById('shop-categories');
+  strip.replaceChildren(all, ...chips);
+  const active = strip.querySelector('.active');
+  if (active) strip.scrollLeft += active.getBoundingClientRect().left - strip.getBoundingClientRect().left - 16; // the chosen category is in view
 }
 
-// One chip: a link to ?category=<id> that the page follows without loading again.
+// One chip: a link to ?category=<id> (keeping the carousel when it shows) that the page follows without loading again.
 function chipLink(name, id, count, isChosen) {
   const link = make('a', isChosen ? 'chip active' : 'chip', `${name} (${count})`);
-  link.href = location.pathname + (id ? '?category=' + encodeURIComponent(id) : '');
+  const address = new URLSearchParams();
+  if (id) address.set('category', id);
+  if (!storeChoice().asList) address.set('view', 'carousel');
+  link.href = location.pathname + (address.toString() ? '?' + address : '');
   if (isChosen) link.setAttribute('aria-current', 'page');
   link.addEventListener('click', (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab or window
@@ -115,12 +121,12 @@ function chipLink(name, id, count, isChosen) {
   return link;
 }
 
-// "See all as a list", or "See them turn" when the list is showing.
+// "Turn the carousel" under the grid, or "See all as a grid" while the carousel shows.
 function showViewLinks(chosen, turning) {
   const address = new URLSearchParams();
   if (chosen) address.set('category', chosen.id);
-  if (turning) address.set('view', 'list');
-  const link = make('a', '', turning ? 'See all as a list' : 'See them turn');
+  if (!turning) address.set('view', 'carousel');
+  const link = make('a', '', turning ? 'See all as a grid' : 'Turn the carousel');
   link.href = location.pathname + (address.toString() ? '?' + address : '');
   document.getElementById('view-links').replaceChildren(link);
 }

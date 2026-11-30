@@ -8,7 +8,7 @@ const { formatMoney } = require('./money');
 const { currentSeason, SEASON_FOLDER } = require('./seasons');
 
 const MARKETPLACE_NAME = process.env.MARKETPLACE_NAME || 'Bazaar Lane';
-const SITE_URL = process.env.SITE_URL || `http://localhost:${Number(process.env.PORT) || 3000}`;
+const SITE_URL = require('./site-url').siteUrl(); // SITE_URL, else Netlify's URL, else this laptop
 
 // Writes one email into the outbox. lines become the body, one per line.
 async function sendEmail(to, subject, lines) {

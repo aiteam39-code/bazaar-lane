@@ -8,7 +8,8 @@ const shopNote = document.getElementById('shop-note');
 const productForm = document.getElementById('product-form');
 const formMessage = document.getElementById('form-message');
 let editingId = null;  // the product being edited, or null when the form adds a new product
-let canChange = false; // only an open (active) shop can change its products
+let canChange = false; // an open shop, or a pending shop getting its drafts ready, can change its products
+let isDraftShop = false; // a pending shop: its products are drafts until the admin approves the shop
 
 // Asks the server for this seller's products and shows them (only when something changed since last time).
 async function loadMyProducts() {
@@ -16,7 +17,8 @@ async function loadMyProducts() {
     const data = await api('GET', '/api/seller/products');
     clearLoadProblem(productsMessage);
     if (!dataChanged('my-products', data)) return;
-    canChange = data.shop.status === 'active';
+    canChange = data.shop.status === 'active' || data.shop.status === 'pending';
+    isDraftShop = data.shop.status === 'pending';
     showShopNote(data.shop);
     fillCategoryList(data.categories);
     showLowBanner(data.products.filter((product) => product.low));
@@ -33,13 +35,18 @@ async function loadMyProducts() {
   }
 }
 
-// A suspended shop can look at its products but not change them.
+// A calm note for a pending shop (its products are drafts) and a red one for a suspended shop (it cannot change them).
 function showShopNote(shop) {
-  const suspended = shop.status === 'suspended';
-  shopNote.textContent = suspended
-    ? 'Your shop is suspended, so you cannot change products now.' + (shop.status_reason ? ' Reason: ' + shop.status_reason : '')
-    : '';
-  shopNote.classList.toggle('hidden', !suspended);
+  if (shop.status === 'pending') {
+    shopNote.className = 'message info';
+    shopNote.textContent = 'Your shop is waiting for approval. Add your products now as drafts: customers see them once the admin approves your shop.';
+  } else if (shop.status === 'suspended') {
+    shopNote.className = 'message error';
+    shopNote.textContent = 'Your shop is suspended, so you cannot change products now.' + (shop.status_reason ? ' Reason: ' + shop.status_reason : '');
+  } else {
+    shopNote.className = 'message hidden';
+    shopNote.textContent = '';
+  }
 }
 
 // Fills the category list in the form (only once).
@@ -82,10 +89,11 @@ function productCard(product) {
   return card;
 }
 
-// On sale / Sold out / Switched off / Hidden by admin.
+// On sale / Sold out / Switched off / Hidden by admin / Draft (a pending shop's product).
 function statusBadge(product) {
   if (product.hidden) return make('span', 'badge badge-suspended', 'Hidden by admin');
   if (!product.active) return make('span', 'badge badge-rejected', 'Switched off');
+  if (isDraftShop) return make('span', 'badge badge-pending', 'Draft');
   if (product.stock === 0) return make('span', 'badge badge-soldout', 'Sold out');
   return make('span', 'badge badge-active', 'On sale');
 }
@@ -124,6 +132,9 @@ function actionButtons(product) {
   const row = make('div', 'actions');
   row.append(actionButton('Edit', 'secondary', () => startEditing(product)));
   row.append(photoButton(product));
+  const extras = make('a', 'button secondary', 'Details and photos'); // more photos and the details list (product-extras.html)
+  extras.href = '/seller/product-extras.html?id=' + product.id;
+  row.append(extras);
   if (product.active) {
     row.append(confirmButton('Switch off', 'Switch off?', `Press again to hide ${product.name} from customers`, () => switchProduct(product, 'switch-off')));
   } else if (!product.hidden) {

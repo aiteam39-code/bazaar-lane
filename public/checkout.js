@@ -16,6 +16,13 @@ let checkedPhone = null;   // the phone that code was for
 let otpState = { value: '', status: 'idle', message: '' };
 let gifts = {};              // per shop slug: { wrap: true or false, message } (only while a season offers them)
 let giftControlsDrawn = false;
+const DRAFT_KEY = 'bazaarCheckoutDraft'; // the details typed so far (never anything about paying), kept on this device
+
+// The customer's details: the name the server uses -> the id of its box on the page.
+const DETAIL_FIELDS = {
+  customer_name: 'customer-name', phone: 'phone', email: 'email',
+  house: 'house', street: 'street', city: 'city', state: 'state', pin: 'pin',
+};
 
 // Loads what the checkout may offer and the priced cart.
 async function loadCheckout() {
@@ -26,6 +33,7 @@ async function loadCheckout() {
       api('POST', '/api/cart', { items: readCart(), gifts }),
     ]);
     showPaymentChoices(options);
+    fillStateList(options.states || []);
     showSummary(priced);
     if (priced.gift_options && !giftControlsDrawn) showGiftOptions(priced.groups);
   } catch (error) {
@@ -46,7 +54,7 @@ function showPaymentChoices(options) {
   paymentProvider = options.provider;
   const cod = document.getElementById('pay-cod');
   cod.disabled = !codIsOn;
-  if (!codIsOn) {
+  if (!codIsOn && !cod.closest('label').querySelector('.muted')) {
     cod.checked = false;
     document.getElementById('pay-online').checked = true;
     cod.closest('label').append(make('span', 'muted', ' (switched off right now)'));
@@ -54,6 +62,126 @@ function showPaymentChoices(options) {
   showPhoneCheck();
   updatePlaceButton();
 }
+
+// The State list (India's states and union territories, from the server), filled once; then the saved details come back.
+function fillStateList(states) {
+  const select = document.getElementById('state');
+  if (select.options.length > 1) return;
+  for (const state of states) {
+    const option = make('option', '', state);
+    option.value = state;
+    select.append(option);
+  }
+  restoreDraft();
+}
+
+// ---------- The details typed so far: kept on this device, so a failed payment or a reload never empties the form ----------
+
+// Puts the saved details back into their boxes (only into empty boxes).
+function restoreDraft() {
+  let draft = {};
+  try {
+    draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') || {};
+  } catch (e) {
+    draft = {};
+  }
+  for (const [name, id] of Object.entries(DETAIL_FIELDS)) {
+    const box = document.getElementById(id);
+    if (typeof draft[name] === 'string' && box.value === '') box.value = draft[name];
+  }
+}
+
+// Saves what is in the boxes now (called as the customer types).
+function saveDraft() {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(readDetails()));
+  } catch (e) {
+    // private browsing or storage switched off: the form still works, it is just not remembered
+  }
+}
+
+// Forgets the saved details (after an order went through).
+function forgetDraft() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch (e) {
+    // nothing saved
+  }
+}
+
+// What is typed in every box, by the names the server uses.
+function readDetails() {
+  const details = {};
+  for (const [name, id] of Object.entries(DETAIL_FIELDS)) details[name] = document.getElementById(id).value;
+  return details;
+}
+
+// ---------- Checking the details (the server checks them again, with the same rules) ----------
+
+const INDIAN_MOBILE = /^[6-9]\d{9}$/;
+
+// One message per box that is wrong, by the server's names: { phone: '...', pin: '...' }. Empty when all is right.
+function detailProblems(details) {
+  const problems = {};
+  const oneLine = (text) => text.trim().replace(/\s+/g, ' ');
+  const name = oneLine(details.customer_name);
+  if (name.length < 2 || name.length > 60) problems.customer_name = 'Enter your name (2 to 60 characters).';
+  if (!INDIAN_MOBILE.test(details.phone.trim().replace(/[\s-]/g, '').replace(/^\+91/, ''))) {
+    problems.phone = 'Enter a 10-digit mobile number that starts with 6, 7, 8 or 9.';
+  }
+  const email = details.email.trim();
+  if (email.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) problems.email = 'Enter a valid email, like name@example.com.';
+  if (!looksLikeAddressPart(oneLine(details.house), 2, 100)) problems.house = 'Enter your house or flat number and building (2 to 100 characters).';
+  if (!looksLikeAddressPart(oneLine(details.street), 2, 100)) problems.street = 'Enter your street or area (2 to 100 characters).';
+  const city = oneLine(details.city);
+  if (!looksLikeAddressPart(city, 2, 60) || !/^[\p{L}][\p{L} .'-]*$/u.test(city)) problems.city = 'Enter your town or city (2 to 60 letters).';
+  if (!details.state) problems.state = 'Choose your state or union territory.';
+  if (!/^[1-9]\d{5}$/.test(details.pin.replace(/\s/g, ''))) problems.pin = 'Enter your 6-digit PIN code (it does not start with 0).';
+  return problems;
+}
+
+// True for an address part of the right length with a letter or digit, and not one character over and over ("aaaaaa").
+function looksLikeAddressPart(text, min, max) {
+  if (text.length < min || text.length > max) return false;
+  if (!/[\p{L}\p{N}]/u.test(text)) return false;
+  const squeezed = text.replace(/\s/g, '');
+  return squeezed.length < 4 || !/^(.)\1+$/u.test(squeezed);
+}
+
+// Shows every problem under its own box (red border, aria-invalid) and clears the boxes that are right.
+// moveFocus: the keyboard focus goes to the first box that is wrong.
+function showDetailProblems(problems, moveFocus) {
+  let first = null;
+  for (const [name, id] of Object.entries(DETAIL_FIELDS)) {
+    const box = document.getElementById(id);
+    const message = problems[name] || '';
+    document.getElementById(id + '-error').textContent = message;
+    if (message) {
+      box.setAttribute('aria-invalid', 'true');
+      if (!first) first = box;
+    } else {
+      box.removeAttribute('aria-invalid');
+    }
+  }
+  if (first && moveFocus) first.focus();
+  return first !== null;
+}
+
+// While typing: save the details, and once a box was marked wrong, take the mark away as soon as it is right.
+Object.entries(DETAIL_FIELDS).forEach(([name, id]) => {
+  const box = document.getElementById(id);
+  const recheck = () => {
+    saveDraft();
+    if (box.getAttribute('aria-invalid') !== 'true') return;
+    const message = detailProblems(readDetails())[name];
+    if (!message) {
+      box.removeAttribute('aria-invalid');
+      document.getElementById(id + '-error').textContent = '';
+    }
+  };
+  box.addEventListener('input', recheck);
+  box.addEventListener('change', recheck);
+});
 
 // The chosen way to pay: 'online' or 'cod'.
 function chosenPayment() {
@@ -89,9 +217,23 @@ document.getElementById('send-code').addEventListener('click', async () => {
     startResendCountdown(answer.resend_after_seconds || 30);
   } catch (error) {
     playSound('error');
-    showMessage(formMessage, error.message, 'error');
+    if (error.status === 400) {
+      showDetailProblems({ ...currentProblemsShown(), phone: error.message }, true);
+    } else {
+      showMessage(formMessage, error.message, 'error');
+    }
   }
 });
+
+// The problems shown under the boxes right now (so one more can be added without hiding the others).
+function currentProblemsShown() {
+  const shown = {};
+  for (const [name, id] of Object.entries(DETAIL_FIELDS)) {
+    const text = document.getElementById(id + '-error').textContent;
+    if (text) shown[name] = text;
+  }
+  return shown;
+}
 
 // Switches "Send code" off and counts down ("Send a new code in 29 s"), then offers "Send a new code".
 // The server still refuses a new code within 30 seconds, whatever the page does.
@@ -187,18 +329,22 @@ function updatePlaceButton() {
   placeButton.disabled = !cartIsReady || (!online && !codReady);
 }
 
-// Sends the order. The server checks everything again and works out the total itself.
+// Sends the order. First every box is checked here (all problems at once, the focus on the first); the server checks
+// everything again, works out the total itself, and also answers with every problem at once.
 checkoutForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   clearMessage(formMessage);
+  const details = readDetails();
+  if (showDetailProblems(detailProblems(details), true)) {
+    playSound('error');
+    showMessage(formMessage, 'Please check the details marked above.', 'error');
+    return;
+  }
   placeButton.disabled = true;
   placeButton.textContent = 'Placing your order...';
   try {
-    const result = await api('POST', '/api/checkout', {
-      customer_name: document.getElementById('customer-name').value,
-      phone: document.getElementById('phone').value,
-      email: document.getElementById('email').value,
-      address: document.getElementById('address').value,
+    const result = await sendOrder({
+      ...details,
       payment_method: chosenPayment(),
       phone_token: phoneToken,
       gifts: readGiftChoices(),
@@ -207,6 +353,7 @@ checkoutForm.addEventListener('submit', async (event) => {
     rememberOrder({ code: result.code, token: result.tracking_url.split('/')[2], total: result.grand_total, at: new Date().toISOString() });
     if (!result.payment) {
       saveCart([]);
+      forgetDraft();
       return location.assign(result.tracking_url + '?new=1');
     }
     // Online: the bag is emptied only once the payment is received, so a failed payment can be tried again.
@@ -215,10 +362,37 @@ checkoutForm.addEventListener('submit', async (event) => {
   } catch (error) {
     playSound('error');
     showMessage(formMessage, error.message, 'error');
+    if (error.fields) {
+      showDetailProblems(error.fields, true);
+      return updatePlaceButton();
+    }
     await loadCheckout(); // a price or the stock may have changed: show the bag as it is now
     updatePlaceButton();
   }
 });
+
+// POST /api/checkout. Like api(), but a refusal also keeps the server's problems per box (error.fields).
+async function sendOrder(body) {
+  let response;
+  try {
+    response = await fetch('/api/checkout', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new Error(`Cannot reach ${siteName()} right now. Check your connection and try again.`);
+  }
+  let data = {};
+  try {
+    data = await response.json();
+  } catch (e) {
+    data = {};
+  }
+  if (response.ok) return data;
+  const error = new Error(data.error || 'Something went wrong. Please try again.');
+  error.status = response.status;
+  if (data.fields && typeof data.fields === 'object') error.fields = data.fields;
+  throw error;
+}
 
 // Gift options (only while a festival season offers them): per shop, "Gift wrap" at the shop's own price (when it
 // offers one) and a gift message of up to 200 characters. Ticking the wrap prices the order again on the server.
@@ -293,6 +467,7 @@ async function sendPaymentResult(result) {
     const answer = await api('POST', '/api/payments/verify', result);
     if (answer.status === 'paid') {
       saveCart([]);
+      forgetDraft();
       playSound('paid');
     } else {
       playSound('error');

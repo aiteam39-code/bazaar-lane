@@ -23,22 +23,32 @@ function moveOldAddresses() {
   return query.has('search') || query.has('category');
 }
 
-// A picture with its text label (empty label for a picture that only decorates).
-function picture(src, alt, className) {
+// A picture with its text label (empty label only for a picture that just decorates), its size (so nothing jumps while
+// it loads; the CSS still decides the size on the page) and lazy loading (it loads when it comes near the screen).
+function picture(src, alt, className, width, height) {
   const image = make('img', className || '');
   image.src = src;
   image.alt = alt;
   image.loading = 'lazy';
   image.decoding = 'async';
+  if (width && height) {
+    image.width = width;
+    image.height = height;
+  }
   return image;
 }
 
 // ---------- The banner pictures and the promo cards ----------
 
-// The banner's three pictures (decoration only, so their labels are empty).
+// The banner's three pictures: each is labelled with its category (the whole group is decoration for screen readers).
+// The first ones are on the first screen, so they load at once.
 function drawBannerPictures(tiles) {
   const host = document.getElementById('banner-pictures');
-  host.replaceChildren(...tiles.slice(0, 3).map((tile) => picture(tile.photo_url || placeholderArt(tile.cover_product_id || tile.id), '')));
+  host.replaceChildren(...tiles.slice(0, 3).map((tile) => {
+    const image = picture(tile.photo_url || placeholderArt(tile.cover_product_id || tile.id), tile.name, 'banner-picture', 320, 400);
+    image.loading = 'eager';
+    return image;
+  }));
 }
 
 // One promo card: a soft colour, a bold title, a short line, a white "Order now" pill and a photo on the right.
@@ -50,7 +60,7 @@ function promoCard(card) {
   words.append(make('strong', 'promo-title', card.title));
   if (card.line) words.append(make('span', 'promo-line', card.line));
   words.append(make('span', 'promo-pill', 'Order now'));
-  link.append(words, picture(card.photo_url || placeholderArt(card.id * 7), '', 'promo-photo'));
+  link.append(words, picture(card.photo_url || placeholderArt(card.id * 7), card.title, 'promo-photo', 192, 240));
   item.append(link);
   return item;
 }
@@ -99,7 +109,7 @@ function categoryTile(tile) {
   const link = make('a', 'category-tile');
   link.href = '/category/' + tile.slug;
   const frame = make('span', 'tile-photo');
-  frame.append(picture(tile.photo_url || placeholderArt(tile.cover_product_id || tile.id), tile.name));
+  frame.append(picture(tile.photo_url || placeholderArt(tile.cover_product_id || tile.id), tile.name, '', 160, 160));
   link.append(frame, make('span', 'tile-name', tile.name));
   item.append(link);
   return item;
@@ -113,7 +123,7 @@ function rowCard(product) {
   const link = make('a', 'row-card-link');
   link.href = product.url;
   const frame = make('span', 'row-photo');
-  frame.append(picture(product.photo_url || placeholderArt(product.id), product.name));
+  frame.append(picture(product.photo_url || placeholderArt(product.id), product.name, '', 320, 400));
   const chip = make('span', 'delivery-chip', `${product.delivery.from_days}-${product.delivery.to_days} days`);
   chip.dataset.deliveryChip = `${product.delivery.from_days}-${product.delivery.to_days}`;
   chip.setAttribute('aria-label', `Delivery in ${product.delivery.from_days} to ${product.delivery.to_days} days`);
@@ -318,9 +328,12 @@ function shopCard(shop) {
 
 // ---------- Start ----------
 
+// The home page's one GET /api/home, shared: the season's script reads the same answer (window.homeData).
+window.homeData = moveOldAddresses() ? null : api('GET', '/api/home');
+
 // The banner pictures, promo cards, top categories and category tiles.
 async function loadHome() {
-  const data = await api('GET', '/api/home');
+  const data = await window.homeData;
   drawBannerPictures(data.categories);
   document.getElementById('promo-cards').replaceChildren(...data.promo_cards.map(promoCard));
   document.querySelector('.promo-section').classList.toggle('hidden', data.promo_cards.length === 0);
@@ -328,7 +341,7 @@ async function loadHome() {
   document.getElementById('category-tiles').replaceChildren(...data.categories.map(categoryTile));
 }
 
-if (!moveOldAddresses()) {
+if (window.homeData) {
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll, { passive: true });
   Promise.all([loadHome(), loadNewProducts(), loadMoreRows(), loadShops()]).then(loadWhileNear).catch((error) => {

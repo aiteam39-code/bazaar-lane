@@ -1,9 +1,13 @@
-# netlify.toml - how Netlify runs Bazaar Lane. There is no build step: every address goes to one function that runs
-# the same Express app as the laptop (app.js). The database is Supabase: set DATABASE_URL in Netlify's site settings
-# (Site configuration > Environment variables). Never write it in this file.
+# netlify.toml - how Netlify runs Bazaar Lane. The database is Supabase: set DATABASE_URL in Netlify's site settings
+# (Site configuration > Environment variables). Never write it in this file. SITE_URL (https://bazaar-lane.netlify.app)
+# may be set there too; without it, links use the address the visitor used.
+#
+# The build step copies the scripts, styles, season files, the kit, React and the font into netlify/dist
+# (scripts/build-static.js), so Netlify's CDN answers them itself, fast. Everything else (every page, /api, photos)
+# goes to one function that runs the same Express app as the laptop (app.js).
 [build]
-  publish = "netlify/static"
-  command = "echo 'No build step'"
+  publish = "netlify/dist"
+  command = "node scripts/build-static.js"
 
 [functions]
   node_bundler = "nft"
@@ -12,11 +16,11 @@
 [functions."expire-payments"]
   schedule = "*/5 * * * *"
 
+# Not forced: a file that exists in netlify/dist is answered by the CDN; every other address goes to the function.
 [[redirects]]
   from = "/*"
   to = "/.netlify/functions/app/:splat"
   status = 200
-  force = true
 
 [build.environment]
   NODE_VERSION = "20"

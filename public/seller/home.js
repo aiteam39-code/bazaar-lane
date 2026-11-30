@@ -8,7 +8,7 @@ const SHOP_STATUS_TEXT = {
   pending: {
     icon: 'alert',
     title: 'Waiting for approval',
-    text: 'The admin is checking your shop. You can add products as soon as it is approved. This page updates by itself.',
+    text: 'The admin is checking your shop, usually within a day. Meanwhile, fill in your shop settings and payout details, and add your products as drafts: they go live once your shop is approved. This page updates by itself.',
   },
   active: {
     icon: 'checkCircle',
@@ -66,8 +66,8 @@ function showMyShop(shop) {
   if (shop.status_reason) card.append(make('p', 'reason', 'Reason: ' + shop.status_reason));
   if (shop.status === 'rejected') card.append(contactLink());
 
-  // Products: for a live or suspended shop. "See your shop": only while customers can see it.
-  document.getElementById('shop-links').classList.toggle('hidden', shop.status !== 'active' && shop.status !== 'suspended');
+  // The page links: for a live, suspended or pending shop (a pending shop gets ready). "See your shop": only while customers can see it.
+  document.getElementById('shop-links').classList.toggle('hidden', shop.status === 'rejected');
   const storeLink = document.getElementById('store-link');
   storeLink.href = '/store/' + encodeURIComponent(shop.slug);
   storeLink.classList.toggle('hidden', shop.status !== 'active');

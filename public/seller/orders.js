@@ -21,8 +21,19 @@ async function loadOrders() {
     document.getElementById('order-list').replaceChildren(...data.orders.map(orderCard));
     document.getElementById('no-orders').classList.toggle('hidden', data.orders.length > 0);
   } catch (error) {
-    if (!goToLoginIfNeeded(error)) showLoadProblem(ordersMessage, error);
+    if (goToLoginIfNeeded(error)) return;
+    if (error.status === 403 && /waiting for approval/i.test(error.message)) return showWaitingState();
+    showLoadProblem(ordersMessage, error);
   }
+}
+
+// A pending shop has no orders yet: a friendly empty state with what to do meanwhile (not an error).
+function showWaitingState() {
+  clearLoadProblem(ordersMessage);
+  document.getElementById('tabs').replaceChildren();
+  document.getElementById('order-list').replaceChildren();
+  document.getElementById('no-orders').classList.add('hidden');
+  document.getElementById('waiting-state').classList.remove('hidden');
 }
 
 // A toast when more new orders arrived since the last look, and the badge on the Orders link.

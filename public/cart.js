@@ -1,6 +1,6 @@
 // cart.js - the bag page (the kit says "bag"). The cart (product ids and quantities) is saved in this browser. The server prices it
 // (POST /api/cart), so every price, shipping fee and total on this page is the server's. Grouped by shop:
-// each shop's items, a FreeShippingMeter, its shipping (free above that shop's limit), its delivery estimate and its
+// each shop's items, a FreeShippingMeter, its shipping (free at that shop's limit or more), its delivery estimate and its
 // total, then the grand total (a RollingNumber). Remove asks once (ConfirmButton), then offers Undo in place.
 
 const cartMessage = document.getElementById('message');
@@ -85,16 +85,16 @@ function shopGroup(group) {
   return box;
 }
 
-// The kit's meter: "Add ₹20 more for free delivery" from this shop. Shipping is free when the items come to MORE
-// than the shop's limit, so the meter's line is the next whole rupee above it (₹499 -> ₹500).
+// The kit's meter: "Add ₹500 more for free delivery" from this shop. Shipping is free when the items come to the
+// shop's limit or more, so the meter aims exactly at the limit (₹499 in the bag, ₹999 limit -> "Add ₹500 more").
+// The shop's name is already the box's heading, so it is not repeated here.
 function freeShippingMeter(group) {
   const box = make('div', 'meter-slot');
-  box.append(make('p', 'small muted', `From ${group.shop_name}`));
   const meter = make('div');
   box.append(meter);
   mountKit(meter, IK.FreeShippingMeter, {
     subtotal: group.items_total / 100,
-    threshold: Math.floor(group.free_shipping_over / 100) + 1,
+    threshold: group.free_shipping_over / 100,
     unlockedLabel: `Free delivery from ${group.shop_name} unlocked`,
   });
   return box;
@@ -127,9 +127,11 @@ function cartLine(line, group, place) {
 
   const quantity = make('div', 'qty-row');
   const stepper = make('span', 'stepper-slot');
+  const most = Number.isInteger(line.max) ? Math.min(line.max, MOST_OF_ONE) : MOST_OF_ONE;
+  const limitWords = line.max_reason === 'stock' ? `Only ${most} available` : `Max ${MOST_OF_ONE} per order`;
   mountKit(stepper, IK.QuantityStepper, {
-    value: line.quantity, min: 1, max: MOST_OF_ONE, size: 'sm', label: 'Quantity of ' + line.name,
-    maxHint: `Max ${MOST_OF_ONE} per order`, onChange: (count) => setQuantity(line.product_id, count),
+    value: line.quantity, min: 1, max: most, size: 'sm', label: 'Quantity of ' + line.name,
+    maxHint: limitWords, onChange: (count) => setQuantity(line.product_id, Math.min(count, most)),
   });
   const remove = make('span', 'remove-slot');
   mountKit(remove, IK.ConfirmButton, {
@@ -139,7 +141,22 @@ function cartLine(line, group, place) {
   quantity.append(stepper, make('strong', 'line-total', formatMoney(line.line_total)), remove);
 
   row.append(picture, details, quantity);
+  if (line.quantity >= most) row.append(limitNote(stepper, limitWords));
   return row;
+}
+
+// At the limit the + button is switched off and the line says why: "Only 3 available" (the shop's real stock) or
+// "Max 20 per order".
+function limitNote(stepper, words) {
+  const note = make('p', 'small muted qty-limit', words);
+  note.id = 'qty-limit-' + Math.random().toString(36).slice(2);
+  requestAnimationFrame(() => {
+    const plus = stepper.querySelector('.ik-qty-btn:last-of-type');
+    if (!plus) return;
+    plus.disabled = true;
+    plus.setAttribute('aria-describedby', note.id);
+  });
+  return note;
 }
 
 // A row like "Items ...... Rs 580".

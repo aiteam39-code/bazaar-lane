@@ -44,10 +44,10 @@ function paiseFromRupeesText(value) {
   return wholeRupees * 100 + paise;
 }
 
-// A shop's shipping for its part of an order: free when its items total is MORE than the shop's free-shipping limit
-// (a limit of Rs 499 means Rs 499 pays shipping and Rs 499.01 ships free). No limit means it always pays the fee.
+// A shop's shipping for its part of an order: free when its items total is the shop's free-shipping limit OR MORE
+// (a limit of Rs 999 means Rs 999 ships free and Rs 998.99 pays shipping). No limit means it always pays the fee.
 function shippingFor(itemsTotal, shippingFee, freeShippingOver) {
-  if (freeShippingOver !== null && freeShippingOver !== undefined && itemsTotal > freeShippingOver) return 0;
+  if (freeShippingOver !== null && freeShippingOver !== undefined && itemsTotal >= freeShippingOver) return 0;
   return shippingFee;
 }
 

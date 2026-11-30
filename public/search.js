@@ -1,9 +1,10 @@
-// search.js - /search?search=...: the products that can be bought, with filters (price from and to, shop, city,
+// search.js - /search?search=... (or ?q=...): the products that can be bought, with filters (price from and to, shop, city,
 // rating) and sorting, all kept in the page address so a search can be shared.
 
 // The title says what was searched for.
 function showSearchTitle() {
-  const search = new URLSearchParams(location.search).get('search');
+  const address = new URLSearchParams(location.search);
+  const search = address.get('search') || address.get('q');
   document.getElementById('search-title').textContent = search ? `Results for "${search}"` : 'Search all products';
 }
 

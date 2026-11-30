@@ -52,12 +52,21 @@ async function close() {
   localServer = null;
 }
 
-// The pool of connections, made on first use.
+// The pool of connections, made on first use and then kept for the life of this process (live: one Netlify function
+// instance answers many requests one after another and reuses it). Live, each instance needs only a few connections:
+// Supabase's pooler (DATABASE_URL on port 6543) shares them out between all instances.
 function getPool() {
   if (!pool) {
     const url = process.env.DATABASE_URL || LOCAL_URL;
     const ssl = /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false };
-    pool = new pg.Pool({ connectionString: url, ssl, max: Number(process.env.DB_POOL_SIZE) || (IS_LOCAL ? 10 : 3) });
+    pool = new pg.Pool({
+      connectionString: url, ssl, max: Number(process.env.DB_POOL_SIZE) || (IS_LOCAL ? 10 : 3),
+      idleTimeoutMillis: IS_LOCAL ? 10000 : 30000, // an unused connection is closed after a while
+      connectionTimeoutMillis: 10000, // give up (with an error) rather than wait for ever for a connection
+    });
+    // A connection the database closed while it was unused (for example after the function slept) is simply dropped;
+    // without this, the error would stop the whole app.
+    pool.on('error', (err) => console.error('A database connection closed:', err.message));
   }
   return pool;
 }
@@ -427,6 +436,16 @@ const SCHEMA_SQL = `
     );
 
     -- search_text(name): the form of a name that search compares (small letters in every alphabet).
+    -- Catalogue team: up to 4 extra photos per product (the main one stays in products.photo), shown in order.
+    CREATE TABLE IF NOT EXISTS product_photos (
+      id SERIAL PRIMARY KEY,
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      photo TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS product_photos_by_product ON product_photos(product_id, position);
+
     CREATE OR REPLACE FUNCTION search_text(value TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$ SELECT lower(normalize(value, NFC)) $$;
 `;
 
@@ -462,11 +481,32 @@ const ADDED_COLUMNS = [
   ['customer_orders', 'gift_wrap_total', 'INTEGER NOT NULL DEFAULT 0 CHECK (gift_wrap_total >= 0)'],
   ['categories', 'photo', 'TEXT'],
   ['payments', 'paid_ref', 'TEXT'],
+  // Catalogue team: a product's details list (JSON text, { "Material": "Cotton", ... }) and, for a category that was
+  // merged into another one, the id of the category that took its products (it is hidden everywhere, never deleted).
+  ['products', 'details', "TEXT NOT NULL DEFAULT ''"],
+  ['categories', 'merged_into', 'INTEGER REFERENCES categories(id)'],
+  ['payments', 'public_id', 'TEXT'], // a random 32-letter id used in payment addresses (never the counting id)
+  // Sellers team: where a shop's payouts go and where couriers pick up (seller and admin only, never customers).
+  ['sellers', 'payout_name', "TEXT NOT NULL DEFAULT ''"],    // account holder name
+  ['sellers', 'payout_upi', "TEXT NOT NULL DEFAULT ''"],     // UPI ID, like name@bank (or empty when a bank account is given)
+  ['sellers', 'payout_account', "TEXT NOT NULL DEFAULT ''"], // bank account number, 9 to 18 digits
+  ['sellers', 'payout_ifsc', "TEXT NOT NULL DEFAULT ''"],    // the bank branch's IFSC code
+  ['sellers', 'pan', "TEXT NOT NULL DEFAULT ''"],
+  ['sellers', 'gstin', "TEXT NOT NULL DEFAULT ''"],          // optional
+  ['sellers', 'pickup_address', "TEXT NOT NULL DEFAULT ''"],
+  ['sellers', 'pickup_pin', "TEXT NOT NULL DEFAULT ''"],
 ];
 async function addMissingColumns() {
   for (const [table, column, definition] of ADDED_COLUMNS) {
     await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${definition}`);
   }
+  await fillPaymentPublicIds();
+}
+
+// Gives every payment without one a random public id (32 hex letters), and makes public ids unique.
+async function fillPaymentPublicIds() {
+  await db.exec("UPDATE payments SET public_id = replace(gen_random_uuid()::text, '-', '') WHERE public_id IS NULL");
+  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS payments_public_id ON payments (public_id)');
 }
 
 // The sample products that make good gifts (tagged giftable), and the sample shops' gift-wrap prices.
@@ -486,11 +526,8 @@ const SAMPLE_SIZES = {
 // More categories for the home page's category grid, each with its rate, and sample products from the sample shops so
 // none is empty. Added once: a category that already exists is left alone (and so are its products).
 const MORE_CATEGORIES = [
-  ['Pantry and spices', 800], ['Snacks and sweets', 800], ['Tea and coffee', 800], ['Fresh and organic', 800],
-  ['Breakfast and spreads', 800], ['Home decor', 1000], ['Bags and accessories', 1200], ['Jewellery', 1500],
-  ['Beauty and personal care', 1200], ['Health and wellness', 1000], ['Baby care', 1000], ['Pet care', 1000],
-  ['Stationery and prints', 1200], ['Toys and games', 1200], ['Cleaning essentials', 1000], ['Plants and garden', 1000],
-  ['Festive and puja', 1500], ['Christmas', 1500],
+  ['Snacks and sweets', 800], ['Tea and coffee', 800], ['Home decor', 1000], ['Jewellery', 1500],
+  ['Beauty and wellness', 1200], ['Kids and pets', 1000], ['Plants and garden', 1000], ['Christmas', 1500],
 ];
 // [shop, category, name, price in rupees, stock, low-stock level, size, description, giftable]
 const MORE_PRODUCTS = [
@@ -500,34 +537,34 @@ const MORE_PRODUCTS = [
   ['Chilli Lane Pantry', 'Snacks and sweets', 'Jaggery Peanut Chikki', 130, 30, 6, '250 g', 'Crunchy peanut brittle made with jaggery.', 1],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Masala Chai Blend', 210, 25, 5, '250 g', 'Assam tea with ginger, cardamom and a pinch of pepper.', 1],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Filter Coffee Powder', 260, 20, 5, '250 g', 'A medium roast with chicory, for a strong filter coffee.', 0],
-  ['Chilli Lane Pantry', 'Fresh and organic', 'Organic Jaggery Block', 150, 25, 5, '500 g', 'Unrefined jaggery from organic sugarcane.', 0],
-  ['Chilli Lane Pantry', 'Fresh and organic', 'Organic Red Chilli Flakes', 160, 25, 5, '100 g', 'Sun-dried organic red chillies, roughly crushed.', 0],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Mango Chilli Jam', 230, 20, 4, '250 g', 'Sweet mango jam with a gentle chilli warmth.', 1],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Roasted Peanut Butter', 240, 20, 4, '300 g', 'Just roasted peanuts and a little salt.', 0],
-  ['Chilli Lane Pantry', 'Health and wellness', 'Tulsi Ginger Tea', 180, 25, 5, '100 g', 'Holy basil and dried ginger, caffeine-free.', 0],
-  ['Chilli Lane Pantry', 'Health and wellness', 'Turmeric Honey', 260, 18, 4, '250 g', 'Raw honey stirred with turmeric and black pepper.', 1],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Organic Jaggery Block', 150, 25, 5, '500 g', 'Unrefined jaggery from organic sugarcane.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Organic Red Chilli Flakes', 160, 25, 5, '100 g', 'Sun-dried organic red chillies, roughly crushed.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Mango Chilli Jam', 230, 20, 4, '250 g', 'Sweet mango jam with a gentle chilli warmth.', 1],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Roasted Peanut Butter', 240, 20, 4, '300 g', 'Just roasted peanuts and a little salt.', 0],
+  ['Chilli Lane Pantry', 'Tea and coffee', 'Tulsi Ginger Tea', 180, 25, 5, '100 g', 'Holy basil and dried ginger, caffeine-free.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Turmeric Honey', 260, 18, 4, '250 g', 'Raw honey stirred with turmeric and black pepper.', 1],
   ['Terracotta Corner', 'Home decor', 'Terracotta Wall Plate', 480, 10, 2, '25 cm', 'A hand-painted clay plate to hang on the wall.', 1],
   ['Terracotta Corner', 'Home decor', 'Clay Bud Vase', 260, 15, 3, '12 cm', 'A small vase for a single flower.', 1],
-  ['Terracotta Corner', 'Jewellery', 'Terracotta Bead Necklace', 390, 12, 3, '45 cm', 'Hand-rolled clay beads, painted and fired.', 1],
-  ['Terracotta Corner', 'Jewellery', 'Clay Stud Earrings', 220, 20, 4, '1 pair', 'Light clay studs with a matt glaze.', 1],
-  ['Terracotta Corner', 'Pet care', 'Clay Pet Water Bowl', 340, 15, 3, '18 cm', 'A heavy clay bowl that keeps water cool.', 0],
-  ['Terracotta Corner', 'Toys and games', 'Clay Spinning Tops', 180, 20, 4, 'Set of 3', 'Painted clay tops, the old-fashioned way.', 1],
-  ['Terracotta Corner', 'Toys and games', 'Terracotta Whistle Bird', 150, 20, 4, '1 piece', 'A little clay bird that whistles when you blow.', 1],
-  ['Terracotta Corner', 'Cleaning essentials', 'Coconut Fibre Scrubbers', 120, 30, 6, 'Set of 3', 'Tough scrubbers for clay and iron pots.', 0],
+  ['Chooda Lane', 'Jewellery', 'Terracotta Bead Necklace', 390, 12, 3, '45 cm', 'Hand-rolled clay beads, painted and fired.', 1],
+  ['Chooda Lane', 'Jewellery', 'Clay Stud Earrings', 220, 20, 4, '1 pair', 'Light clay studs with a matt glaze.', 1],
+  ['Terracotta Corner', 'Kids and pets', 'Clay Pet Water Bowl', 340, 15, 3, '18 cm', 'A heavy clay bowl that keeps water cool.', 0],
+  ['Terracotta Corner', 'Kids and pets', 'Clay Spinning Tops', 180, 20, 4, 'Set of 3', 'Painted clay tops, the old-fashioned way.', 1],
+  ['Terracotta Corner', 'Kids and pets', 'Terracotta Whistle Bird', 150, 20, 4, '1 piece', 'A little clay bird that whistles when you blow.', 1],
+  ['Neem Leaf Naturals', 'Home and kitchen', 'Coconut Fibre Scrubbers', 120, 30, 6, 'Set of 3', 'Tough scrubbers for clay and iron pots.', 0],
   ['Terracotta Corner', 'Plants and garden', 'Small Clay Herb Pots', 280, 15, 3, 'Set of 2', 'Two small pots with saucers, for a kitchen window.', 1],
   ['Terracotta Corner', 'Plants and garden', 'Clay Bird Feeder', 330, 10, 2, '1 piece', 'A hanging clay feeder for seeds and water.', 0],
-  ['Terracotta Corner', 'Festive and puja', 'Painted Rangoli Diyas', 200, 25, 5, 'Set of 4', 'Bright, hand-painted clay lamps for festivals.', 1],
-  ['Terracotta Corner', 'Festive and puja', 'Clay Puja Thali', 450, 10, 2, '25 cm', 'A clay plate with small bowls for offerings.', 1],
-  ['Handloom Nook', 'Bags and accessories', 'Handloom Sling Bag', 520, 12, 3, '1 bag', 'A woven sling bag with a long strap.', 1],
-  ['Handloom Nook', 'Bags and accessories', 'Cotton Coin Pouches', 180, 25, 5, 'Set of 3', 'Small zip pouches in block-printed cotton.', 1],
-  ['Handloom Nook', 'Beauty and personal care', 'Cotton Face Towels', 240, 25, 5, 'Set of 4', 'Soft, small towels for the face.', 0],
-  ['Handloom Nook', 'Beauty and personal care', 'Handloom Hair Wrap', 210, 20, 4, '1 piece', 'A light cotton wrap for drying hair.', 0],
-  ['Handloom Nook', 'Baby care', 'Soft Cotton Baby Swaddle', 390, 15, 3, '100 x 100 cm', 'A breathable muslin swaddle for babies.', 1],
-  ['Handloom Nook', 'Baby care', 'Muslin Baby Bibs', 260, 20, 4, 'Set of 3', 'Soft, washable bibs.', 1],
-  ['Handloom Nook', 'Pet care', 'Cotton Pet Bed Cover', 450, 10, 2, '60 x 80 cm', 'A washable cover for a medium pet bed.', 0],
-  ['Handloom Nook', 'Stationery and prints', 'Block-printed Notebook', 230, 20, 4, 'A5, 120 pages', 'A cotton-covered notebook with plain pages.', 1],
-  ['Handloom Nook', 'Stationery and prints', 'Handmade Paper Cards', 190, 25, 5, 'Set of 6', 'Cards and envelopes made from cotton rag paper.', 1],
-  ['Handloom Nook', 'Cleaning essentials', 'Cotton Cleaning Cloths', 160, 30, 6, 'Set of 6', 'Thick cloths that wash well again and again.', 0],
+  ['Terracotta Corner', 'Gifts and festive', 'Painted Rangoli Diyas', 200, 25, 5, 'Set of 4', 'Bright, hand-painted clay lamps for festivals.', 1],
+  ['Terracotta Corner', 'Gifts and festive', 'Clay Puja Thali', 450, 10, 2, '25 cm', 'A clay plate with small bowls for offerings.', 1],
+  ['Handloom Nook', 'Clothing and accessories', 'Handloom Sling Bag', 520, 12, 3, '1 bag', 'A woven sling bag with a long strap.', 1],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Cotton Coin Pouches', 180, 25, 5, 'Set of 3', 'Small zip pouches in block-printed cotton.', 1],
+  ['Handloom Nook', 'Beauty and wellness', 'Cotton Face Towels', 240, 25, 5, 'Set of 4', 'Soft, small towels for the face.', 0],
+  ['Handloom Nook', 'Beauty and wellness', 'Handloom Hair Wrap', 210, 20, 4, '1 piece', 'A light cotton wrap for drying hair.', 0],
+  ['Handloom Nook', 'Kids and pets', 'Soft Cotton Baby Swaddle', 390, 15, 3, '100 x 100 cm', 'A breathable muslin swaddle for babies.', 1],
+  ['Handloom Nook', 'Kids and pets', 'Muslin Baby Bibs', 260, 20, 4, 'Set of 3', 'Soft, washable bibs.', 1],
+  ['Handloom Nook', 'Kids and pets', 'Cotton Pet Bed Cover', 450, 10, 2, '60 x 80 cm', 'A washable cover for a medium pet bed.', 0],
+  ['Bagru Block Prints', 'Gifts and festive', 'Block-printed Notebook', 230, 20, 4, 'A5, 120 pages', 'A notebook with a hand-block printed kraft cover and plain pages.', 1],
+  ['Mithila Rang', 'Gifts and festive', 'Handmade Paper Cards', 190, 25, 5, 'Set of 6', 'Cards and envelopes made from cotton rag paper.', 1],
+  ['Handloom Nook', 'Home and kitchen', 'Cotton Cleaning Cloths', 160, 30, 6, 'Set of 6', 'Thick cloths that wash well again and again.', 0],
 ];
 
 // The home page's promo cards, added once (when there are none): each links to a real category or collection page.
@@ -535,9 +572,9 @@ const SAMPLE_PROMO_CARDS = [
   ['Pantry staples at your doorstep', 'Spices, pickles and oils from small kitchens', '/category/pantry-and-spices', 'accent'],
   ['Home and kitchen, handmade', 'Pots, mugs and planters from family potteries', '/category/home-and-kitchen', 'success'],
   ['Gifts for every occasion', 'Things makers marked as giftable', '/search?giftable=1', 'danger'],
-  ['Pet care supplies at your door', 'Cool clay bowls and washable bed covers', '/category/pet-care', 'sunk'],
-  ['No time to shop for the baby?', 'Baby essentials, delivered', '/category/baby-care', 'success'],
-  ['Get prints and stationery delivered', 'Notebooks and cards on handmade paper', '/category/stationery-and-prints', 'accent'],
+  ['Pet care supplies at your door', 'Cool clay bowls and washable bed covers', '/category/kids-and-pets', 'sunk'],
+  ['No time to shop for the baby?', 'Baby essentials, delivered', '/category/kids-and-pets', 'success'],
+  ['Get prints and stationery delivered', 'Notebooks and cards on handmade paper', '/category/gifts-and-festive', 'accent'],
 ];
 
 // The sample shops' city, dispatch days and return window (only filled in while a sample shop has no city yet).
@@ -559,29 +596,29 @@ const DEMO_ACCOUNTS = [
   { email: 'brassbell@bazaarlane.test', password: 'brassbell-test-2026', role: 'seller', shop: 'Brass Bell Crafts' },
 ];
 
-// 4 categories, each with its own commission rate (basis points: 800 = 8%).
+// The first 4 categories (MORE_CATEGORIES adds the other 8), each with its own commission rate (basis points: 800 = 8%).
 const SAMPLE_CATEGORIES = [
-  { name: 'Food and spices', commission_bps: 800 },
+  { name: 'Pantry and spices', commission_bps: 800 },
   { name: 'Home and kitchen', commission_bps: 1000 },
-  { name: 'Clothing', commission_bps: 1200 },
-  { name: 'Gifts and crafts', commission_bps: 1500 },
+  { name: 'Clothing and accessories', commission_bps: 1200 },
+  { name: 'Gifts and festive', commission_bps: 1500 },
 ];
 
 // 3 active shops and 1 pending shop. Terracotta Corner has its own 9% rate, the others use their category's rate.
 const SAMPLE_SHOPS = [
   {
     shop_name: 'Chilli Lane Pantry', slug: 'chilli-lane-pantry', status: 'active', phone: '9000000101',
-    description: 'Small-batch chilli pickles, hot sauces and spice mixes, made in our own kitchen.',
+    description: 'Pickles, chutneys, spices and pantry staples from our own kitchen in Jaipur, plus the teas and coffee we blend and pack ourselves.',
     commission_bps: null, shipping_fee: rupees(40), free_shipping_over: rupees(499),
   },
   {
     shop_name: 'Terracotta Corner', slug: 'terracotta-corner', status: 'active', phone: '9000000102',
-    description: 'Hand-made clay pots, cups and lamps from a family pottery.',
+    description: 'Hand-made clay pots, cups, lamps, planters, puja pieces and little clay toys from a family pottery in Khurja.',
     commission_bps: 900, shipping_fee: rupees(80), free_shipping_over: rupees(999),
   },
   {
     shop_name: 'Handloom Nook', slug: 'handloom-nook', status: 'active', phone: '9000000103',
-    description: 'Soft cotton stoles, towels and bags woven on hand looms.',
+    description: 'Hand-woven cotton for every day: stoles, shirts, towels, bags, baby wraps and soft things for pets, from looms in Kannur.',
     commission_bps: null, shipping_fee: rupees(60), free_shipping_over: rupees(799),
   },
   {
@@ -596,28 +633,28 @@ const SAMPLE_SHOPS = [
 // Switched off on purpose: Woollen Shawl.
 const SAMPLE_PRODUCTS = {
   'Chilli Lane Pantry': [
-    { name: 'Green Chilli Pickle', category: 'Food and spices', price: 180, stock: 3, low: 5, description: 'Whole green chillies in mustard oil with lemon and spices. 300 g jar.' },
-    { name: 'Red Chilli Garlic Chutney', category: 'Food and spices', price: 150, stock: 25, low: 5, description: 'A hot, garlicky chutney for snacks and sandwiches. 200 g jar.' },
-    { name: 'Hot Chilli Sauce', category: 'Food and spices', price: 220, stock: 18, low: 5, description: 'Fiery red chilli sauce with a little vinegar. 250 ml bottle.' },
-    { name: 'Smoky Chilli Oil', category: 'Food and spices', price: 260, stock: 12, low: 4, description: 'Dried red chillies and garlic in hot oil. Great on noodles. 200 ml.' },
-    { name: 'Chilli Masala Spice Mix', category: 'Food and spices', price: 120, stock: 40, low: 10, description: 'Our everyday blend of red chilli, coriander and cumin. 100 g pack.' },
-    { name: 'Chilli Pickle Gift Box', category: 'Gifts and crafts', price: 599, stock: 0, low: 2, description: 'Three small jars of our best pickles in a gift box.' },
+    { name: 'Green Chilli Pickle', category: 'Pantry and spices', price: 180, stock: 3, low: 5, description: 'Whole green chillies in mustard oil with lemon and spices. 300 g jar.' },
+    { name: 'Red Chilli Garlic Chutney', category: 'Pantry and spices', price: 150, stock: 25, low: 5, description: 'A hot, garlicky chutney for snacks and sandwiches. 200 g jar.' },
+    { name: 'Hot Chilli Sauce', category: 'Pantry and spices', price: 220, stock: 18, low: 5, description: 'Fiery red chilli sauce with a little vinegar. 250 ml bottle.' },
+    { name: 'Smoky Chilli Oil', category: 'Pantry and spices', price: 260, stock: 12, low: 4, description: 'Dried red chillies and garlic in hot oil. Great on noodles. 200 ml.' },
+    { name: 'Chilli Masala Spice Mix', category: 'Pantry and spices', price: 120, stock: 40, low: 10, description: 'Our everyday blend of red chilli, coriander and cumin. 100 g pack.' },
+    { name: 'Chilli Pickle Gift Box', category: 'Gifts and festive', price: 599, stock: 0, low: 2, description: 'Three small jars of our best pickles in a gift box.' },
   ],
   'Terracotta Corner': [
     { name: 'Clay Water Bottle', category: 'Home and kitchen', price: 450, stock: 10, low: 3, description: 'Keeps water cool the natural way. 1 litre.' },
     { name: 'Terracotta Cooking Pot', category: 'Home and kitchen', price: 650, stock: 2, low: 3, description: 'A deep clay pot for slow-cooked curries and dal. 2 litres.' },
     { name: 'Clay Tea Cups (set of 4)', category: 'Home and kitchen', price: 380, stock: 20, low: 5, description: 'Small hand-made cups for hot chai.' },
-    { name: 'Hanging Clay Lamp', category: 'Gifts and crafts', price: 520, stock: 8, low: 2, description: 'A painted clay lamp with a hook for hanging.' },
+    { name: 'Hanging Clay Lamp', category: 'Home decor', price: 520, stock: 8, low: 2, description: 'A painted clay lamp with a hook for hanging.' },
     { name: 'Clay Planter', category: 'Home and kitchen', price: 300, stock: 15, low: 4, description: 'A round planter with a drainage hole. 15 cm wide.' },
-    { name: 'Clay Diya Set (12)', category: 'Gifts and crafts', price: 240, stock: 30, low: 10, description: 'Twelve hand-shaped oil lamps for festivals.' },
+    { name: 'Clay Diya Set (12)', category: 'Gifts and festive', price: 240, stock: 30, low: 10, description: 'Twelve hand-shaped oil lamps for festivals.' },
   ],
   'Handloom Nook': [
-    { name: 'Cotton Stole', category: 'Clothing', price: 550, stock: 14, low: 4, description: 'A light hand-woven cotton stole in indigo stripes.' },
+    { name: 'Cotton Stole', category: 'Clothing and accessories', price: 550, stock: 14, low: 4, description: 'A light hand-woven cotton stole in indigo stripes.' },
     { name: 'Handloom Bath Towel', category: 'Home and kitchen', price: 420, stock: 20, low: 5, description: 'Soft, quick-drying cotton bath towel.' },
-    { name: 'Cotton Tote Bag', category: 'Gifts and crafts', price: 280, stock: 25, low: 5, description: 'A strong tote bag woven from thick cotton.' },
-    { name: 'Hand-woven Scarf', category: 'Clothing', price: 480, stock: 9, low: 3, description: 'A warm cotton scarf with tassels.' },
+    { name: 'Cotton Tote Bag', category: 'Clothing and accessories', price: 280, stock: 25, low: 5, description: 'A strong tote bag woven from thick cotton.' },
+    { name: 'Hand-woven Scarf', category: 'Clothing and accessories', price: 480, stock: 9, low: 3, description: 'A warm cotton scarf with tassels.' },
     { name: 'Cotton Kitchen Towels (set of 3)', category: 'Home and kitchen', price: 250, stock: 30, low: 6, description: 'Checked kitchen towels that soak up well.' },
-    { name: 'Woollen Shawl', category: 'Clothing', price: 1200, stock: 6, low: 2, description: 'A thick woollen shawl for cold evenings.', switchedOff: true },
+    { name: 'Woollen Shawl', category: 'Clothing and accessories', price: 1200, stock: 6, low: 2, description: 'A thick woollen shawl for cold evenings.', switchedOff: true },
   ],
 };
 
@@ -656,7 +693,7 @@ async function addMoreSampleProducts(categoryNames) {
     if (!categoryNames.includes(category)) continue;
     const seller = await db.get('SELECT id FROM sellers WHERE shop_name = ?', shop);
     const categoryRow = await db.get('SELECT id FROM categories WHERE name = ?', category);
-    if (!seller || !categoryRow || await db.get('SELECT 1 FROM products WHERE name = ? AND seller_id = ?', name, seller.id)) continue;
+    if (!seller || !categoryRow || await db.get('SELECT 1 FROM products WHERE name = ?', name)) continue;
     await db.run(`
       INSERT INTO products (seller_id, category_id, name, description, emoji, price, stock, low_stock_level, active, deleted,
                             created_at, giftable, size_label)
@@ -669,22 +706,22 @@ async function addMoreSampleProducts(categoryNames) {
 // (no brand-name products). Each gets a seller login (TEST passwords, see DEMO_ACCOUNTS) and its products, added once.
 const MAKER_SHOPS = [
   { shop_name: 'Thekua Ghar', slug: 'thekua-ghar', city: 'Aurangabad', dispatch_days: 2, return_days: 0, phone: '9000000201',
-    description: 'Festive Bihari sweets and snacks, fried in pure desi ghee in a home kitchen.', shipping_fee: 4000, free_shipping_over: 59900,
+    description: 'Bihari sweets and snacks fried in desi ghee, festive bakes, and sattu, flours, grains and oils from nearby farms, packed in a home kitchen.', shipping_fee: 4000, free_shipping_over: 59900,
     email: 'thekua@bazaarlane.test', password: 'thekua-test-2026' },
   { shop_name: 'Mithila Rang', slug: 'mithila-rang', city: 'Madhubani', dispatch_days: 4, return_days: 7, phone: '9000000202',
-    description: 'Hand-painted Madhubani art on wood, paper and cloth, by women artists from Mithila.', shipping_fee: 8000, free_shipping_over: 99900,
+    description: 'Hand-painted Madhubani art on wood, paper and cloth, plus painted wooden toys and games, by women artists from Mithila.', shipping_fee: 8000, free_shipping_over: 99900,
     email: 'mithila@bazaarlane.test', password: 'mithila-test-2026' },
   { shop_name: 'Woolly Hook Studio', slug: 'woolly-hook-studio', city: 'Veraval', dispatch_days: 3, return_days: 7, phone: '9000000203',
     description: 'Crochet flowers, bags and baby wear, hooked by hand one stitch at a time.', shipping_fee: 5000, free_shipping_over: 69900,
     email: 'crochet@bazaarlane.test', password: 'crochet-test-2026' },
   { shop_name: 'Chooda Lane', slug: 'chooda-lane', city: 'Aurangabad', dispatch_days: 3, return_days: 7, phone: '9000000204',
-    description: 'Bridal chooda, latkans and festive puja sets, finished by hand.', shipping_fee: 6000, free_shipping_over: 149900,
+    description: 'Bridal chooda, festive jewellery in kundan, oxidised metal and hand-painted terracotta, rakhis and puja thalis, finished by hand.', shipping_fee: 6000, free_shipping_over: 149900,
     email: 'chooda@bazaarlane.test', password: 'chooda-test-2026' },
   { shop_name: 'Bagru Block Prints', slug: 'bagru-block-prints', city: 'Jaipur', dispatch_days: 3, return_days: 10, phone: '9000000205',
-    description: 'Hand-block printed mulmul sarees and dupattas in natural dyes.', shipping_fee: 0, free_shipping_over: null,
+    description: 'Hand-block printed sarees, dupattas, clothes and small cotton goods in natural dyes.', shipping_fee: 0, free_shipping_over: null,
     email: 'bagru@bazaarlane.test', password: 'bagru-test-2026' },
   { shop_name: 'Neem Leaf Naturals', slug: 'neem-leaf-naturals', city: 'Kannauj', dispatch_days: 2, return_days: 7, phone: '9000000206',
-    description: 'Cold-process soaps, hair oils, ubtan and attars made in small batches.', shipping_fee: 5000, free_shipping_over: 49900,
+    description: 'Cold-process soaps, hair oils, ubtan, attars and plant-based home care, made in small batches.', shipping_fee: 5000, free_shipping_over: 49900,
     email: 'neem@bazaarlane.test', password: 'neemleaf-test-2026' },
   { shop_name: 'Green Thumb Nursery', slug: 'green-thumb-nursery', city: 'Pune', dispatch_days: 3, return_days: 7, phone: '9000000207',
     description: 'Healthy indoor plants, seeds and garden tools, packed with care.', shipping_fee: 7000, free_shipping_over: 79900,
@@ -700,21 +737,21 @@ const MAKER_PRODUCTS = [
   ['Thekua Ghar', 'Snacks and sweets', 'Sesame Tilkut', 280, 30, 6, '500 g', 'Pounded sesame and jaggery tilkut, made in winter batches.', 1],
   ['Mithila Rang', 'Home decor', 'Madhubani Fish Coaster Set', 799, 15, 3, 'Set of 6 with stand', 'Six wooden coasters hand-painted with Madhubani fish, in a matching stand.', 1],
   ['Mithila Rang', 'Home decor', 'Madhubani Desk Organiser Tray', 1690, 6, 2, 'Tray and 3 holders', 'A painted wooden tray with pen and card holders for a desk.', 1],
-  ['Mithila Rang', 'Stationery and prints', 'Madhubani Peacock Painting', 1450, 8, 2, 'A3 on handmade paper', 'An original peacock painting in natural colours on handmade paper.', 1],
-  ['Mithila Rang', 'Stationery and prints', 'Madhubani Greeting Cards', 260, 30, 6, 'Set of 6', 'Hand-painted folded cards with envelopes.', 1],
-  ['Woolly Hook Studio', 'Gifts and crafts', 'Crochet Rose Bouquet', 340, 20, 4, '5 roses', 'Five crochet roses with leaves that never wilt.', 1],
-  ['Woolly Hook Studio', 'Bags and accessories', 'Crochet Rose Potli Bag', 689, 12, 3, '1 bag', 'A small drawstring potli bag with a crochet rose on the front.', 1],
-  ['Woolly Hook Studio', 'Bags and accessories', 'Crochet Rose Handbag with Pearl Handle', 890, 8, 2, '1 bag', 'A structured crochet bag covered in 3D roses, with a pearl handle.', 1],
-  ['Woolly Hook Studio', 'Baby care', 'Crochet Baby Booties and Cap', 290, 15, 3, '0 to 6 months', 'Soft cotton booties and a matching cap.', 1],
+  ['Mithila Rang', 'Home decor', 'Madhubani Peacock Painting', 1450, 8, 2, 'A3 on handmade paper', 'An original peacock painting in natural colours on handmade paper.', 1],
+  ['Mithila Rang', 'Gifts and festive', 'Madhubani Greeting Cards', 260, 30, 6, 'Set of 6', 'Hand-painted folded cards with envelopes.', 1],
+  ['Woolly Hook Studio', 'Gifts and festive', 'Crochet Rose Bouquet', 340, 20, 4, '5 roses', 'Five crochet roses with leaves that never wilt.', 1],
+  ['Woolly Hook Studio', 'Clothing and accessories', 'Crochet Rose Potli Bag', 689, 12, 3, '1 bag', 'A small drawstring potli bag with a crochet rose on the front.', 1],
+  ['Woolly Hook Studio', 'Clothing and accessories', 'Crochet Rose Handbag with Pearl Handle', 890, 8, 2, '1 bag', 'A structured crochet bag covered in 3D roses, with a pearl handle.', 1],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Baby Booties and Cap', 290, 15, 3, '0 to 6 months', 'Soft cotton booties and a matching cap.', 1],
   ['Woolly Hook Studio', 'Jewellery', 'Crochet Flower Earrings', 190, 25, 5, '1 pair', 'Light crochet flower drops on hypoallergenic hooks.', 1],
-  ['Woolly Hook Studio', 'Gifts and crafts', 'Crochet Daisy Keychain', 190, 30, 6, '1 piece', 'A cheerful crochet daisy on a steel key ring.', 1],
+  ['Woolly Hook Studio', 'Gifts and festive', 'Crochet Daisy Keychain', 190, 30, 6, '1 piece', 'A cheerful crochet daisy on a steel key ring.', 1],
   ['Woolly Hook Studio', 'Home decor', 'Crochet Table Mat', 289, 20, 4, '30 cm round', 'A round crochet mat for a puja table or a side table.', 0],
   ['Chooda Lane', 'Jewellery', 'Maroon Velvet Bridal Chooda', 2539, 10, 2, 'Size 2.4 and 2.6', 'Maroon velvet chooda with stone work and golden hanging latkans.', 1],
   ['Chooda Lane', 'Jewellery', 'Emerald and Maroon Chooda Set with Latkans', 5939, 5, 1, 'Size 2.4 and 2.6', 'A full bridal chooda set in emerald and maroon with jhumki latkans.', 1],
-  ['Chooda Lane', 'Festive and puja', 'Karwa Chauth Thali Set', 2939, 8, 2, 'Thali with 7 pieces', 'A decorated thali with karwa, diya, sieve and small bowls.', 1],
-  ['Bagru Block Prints', 'Clothing', 'Red Hand-block Mulmul Saree', 1539, 10, 2, '5.5 m with blouse piece', 'A soft cotton mulmul saree hand-block printed in Bagru in red and black.', 1],
-  ['Bagru Block Prints', 'Clothing', 'Indigo Bagru Print Saree', 1239, 10, 2, '5.5 m with blouse piece', 'A mulmul cotton saree in indigo with hand-block prints in natural dyes.', 1],
-  ['Bagru Block Prints', 'Clothing', 'Block-printed Cotton Dupatta', 590, 20, 4, '2.25 m', 'A light cotton dupatta with a small Bagru motif all over.', 1],
+  ['Chooda Lane', 'Gifts and festive', 'Karwa Chauth Thali Set', 2939, 8, 2, 'Thali with 7 pieces', 'A decorated thali with karwa, diya, sieve and small bowls.', 1],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Red Hand-block Mulmul Saree', 1539, 10, 2, '5.5 m with blouse piece', 'A soft cotton mulmul saree hand-block printed in Bagru in red and black.', 1],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Indigo Bagru Print Saree', 1239, 10, 2, '5.5 m with blouse piece', 'A mulmul cotton saree in indigo with hand-block prints in natural dyes.', 1],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Block-printed Cotton Dupatta', 590, 20, 4, '2.25 m', 'A light cotton dupatta with a small Bagru motif all over.', 1],
   ['Woolly Hook Studio', 'Christmas', 'Crochet Christmas Santa Doll', 549, 15, 3, '22 cm', 'A soft crochet Santa with a red coat and a woolly beard.', 1],
   ['Woolly Hook Studio', 'Christmas', 'Crochet Christmas Tree Ornaments', 449, 20, 4, 'Set of 6', 'Stars, bells and snowflakes in crochet, with hanging loops.', 1],
   ['Woolly Hook Studio', 'Christmas', 'Crochet Christmas Snowman', 399, 15, 3, '15 cm', 'A cheerful crochet snowman with a knitted scarf.', 1],
@@ -722,73 +759,73 @@ const MAKER_PRODUCTS = [
   ['Terracotta Corner', 'Christmas', 'Terracotta Christmas Star Lantern', 650, 10, 2, '25 cm', 'A hanging clay star lantern for doors and windows.', 1],
   ['Handloom Nook', 'Christmas', 'Handloom Christmas Stocking', 349, 25, 5, '45 cm', 'A red and white woven stocking with a hanging loop.', 1],
   ['Handloom Nook', 'Christmas', 'Christmas Table Runner', 699, 12, 3, '150 cm', 'A woven runner in deep green and berry red.', 1],
-  ['Chilli Lane Pantry', 'Christmas', 'Christmas Plum Cake', 549, 20, 4, '500 g', 'A rich fruit cake with rum-soaked raisins and nuts.', 1],
+  ['Thekua Ghar', 'Christmas', 'Christmas Plum Cake', 549, 20, 4, '500 g', 'A rich fruit cake with rum-soaked raisins and nuts.', 1],
   ['Thekua Ghar', 'Christmas', 'Christmas Gingerbread Cookies', 299, 25, 5, 'Box of 12', 'Spiced gingerbread stars and trees, iced by hand.', 1],
   ['Chilli Lane Pantry', 'Christmas', 'Christmas Hot Chocolate Mix', 349, 20, 4, '250 g', 'Cocoa with cinnamon and a pinch of nutmeg.', 1],
   ['Mithila Rang', 'Christmas', 'Madhubani Christmas Cards', 299, 30, 6, 'Set of 6', 'Christmas cards hand-painted in the Madhubani style.', 1],
   ['Neem Leaf Naturals', 'Christmas', 'Cinnamon Christmas Soy Candle', 399, 25, 5, '200 g', 'A soy candle in a clay cup that smells of cinnamon and orange.', 1],
-  ['Woolly Hook Studio', 'Baby care', 'Crochet Baby Rattle Set', 399, 15, 3, 'Set of 2', 'Soft crochet rattles with a gentle bell inside.', 1],
-  ['Handloom Nook', 'Baby care', 'Organic Cotton Baby Jhabla Set', 549, 20, 4, '0 to 6 months, set of 3', 'Breathable front-open cotton jhablas for newborns.', 1],
-  ['Handloom Nook', 'Baby care', 'Muslin Baby Wrap Blanket', 699, 15, 3, '110 x 110 cm', 'A four-layer muslin blanket that gets softer with every wash.', 1],
-  ['Bagru Block Prints', 'Baby care', 'Cotton Baby Nappies', 449, 25, 5, 'Pack of 6', 'Reusable cloth nappies in soft cotton.', 0],
-  ['Neem Leaf Naturals', 'Baby care', 'Baby Massage Oil', 299, 30, 6, '200 ml', 'Cold-pressed sesame and almond oil for a gentle daily massage.', 0],
-  ['Woolly Hook Studio', 'Baby care', 'Crochet Baby Mittens', 249, 20, 4, '0 to 6 months', 'Warm crochet mittens with a drawstring cuff.', 1],
-  ['Handloom Nook', 'Bags and accessories', 'Jute Shopping Tote', 349, 30, 6, '1 bag', 'A sturdy jute tote with cotton handles for daily shopping.', 0],
-  ['Bagru Block Prints', 'Bags and accessories', 'Block-printed Laptop Sleeve', 799, 12, 3, 'Fits 14 inch', 'A padded cotton sleeve with a Bagru print.', 1],
-  ['Mithila Rang', 'Bags and accessories', 'Madhubani Painted Clutch', 990, 8, 2, '1 clutch', 'A silk clutch hand-painted with a Madhubani lotus.', 1],
-  ['Handloom Nook', 'Bags and accessories', 'Cotton Lunch Bag', 299, 25, 5, '1 bag', 'An insulated cotton lunch bag with a zip.', 0],
-  ['Woolly Hook Studio', 'Bags and accessories', 'Crochet Mobile Pouch', 349, 20, 4, 'Fits most phones', 'A crochet sling pouch for your phone and cards.', 1],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Neem and Tulsi Soap', 149, 50, 10, '100 g', 'A cold-process soap with neem and tulsi for daily use.', 0],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Rose and Sandalwood Soap', 179, 40, 8, '100 g', 'A gentle soap with rose petals and sandalwood.', 1],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Bhringraj Hair Oil', 349, 30, 6, '200 ml', 'Coconut oil slow-cooked with bhringraj and amla.', 0],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Haldi Chandan Ubtan', 249, 30, 6, '100 g', 'A face pack of turmeric, sandalwood and gram flour.', 1],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Rose Attar Roll-on', 399, 20, 4, '8 ml', 'A traditional rose attar made in Kannauj.', 1],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Beeswax Lip Balm', 149, 40, 8, '10 g', 'Beeswax and shea butter for dry lips.', 1],
-  ['Neem Leaf Naturals', 'Beauty and personal care', 'Aloe Vera Gel', 199, 30, 6, '150 g', 'Fresh aloe vera gel for skin and hair.', 0],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Mixed Fruit Jam', 220, 25, 5, '250 g', 'Jam from seasonal fruits with no added colour.', 0],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Wild Forest Honey', 360, 20, 4, '500 g', 'Raw honey collected from forest hives.', 1],
-  ['Thekua Ghar', 'Breakfast and spreads', 'Roasted Poha', 90, 40, 8, '500 g', 'Thick poha flakes, ready for a quick breakfast.', 0],
-  ['Thekua Ghar', 'Breakfast and spreads', 'Millet Muesli', 280, 25, 5, '400 g', 'Ragi and jowar flakes with nuts and seeds.', 0],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Almond Butter', 420, 15, 3, '250 g', 'Roasted almonds ground smooth, nothing added.', 0],
-  ['Chilli Lane Pantry', 'Breakfast and spreads', 'Amla Murabba', 240, 20, 4, '500 g', 'Whole gooseberries slow-cooked in jaggery syrup.', 1],
-  ['Handloom Nook', 'Cleaning essentials', 'Microfibre Kitchen Cloths', 249, 30, 6, 'Pack of 4', 'Quick-drying cloths that wipe without streaks.', 0],
-  ['Terracotta Corner', 'Cleaning essentials', 'Coconut Coir Brush', 149, 30, 6, '1 brush', 'A stiff coir brush for clay pots and tiles.', 0],
-  ['Neem Leaf Naturals', 'Cleaning essentials', 'Soapnut Dish Wash Liquid', 199, 30, 6, '500 ml', 'A gentle dish wash made from soapnuts.', 0],
-  ['Neem Leaf Naturals', 'Cleaning essentials', 'Neem Floor Cleaner', 229, 25, 5, '1 litre', 'A plant-based floor cleaner with neem oil.', 0],
-  ['Handloom Nook', 'Cleaning essentials', 'Cotton Mop Refill', 299, 20, 4, '1 refill', 'A thick cotton mop head that fits most handles.', 0],
-  ['Terracotta Corner', 'Cleaning essentials', 'Loofah Dish Scrubbers', 129, 40, 8, 'Pack of 3', 'Natural loofah scrubbers that compost after use.', 0],
-  ['Bagru Block Prints', 'Clothing', 'Cotton Kurta Set', 1299, 12, 3, 'Sizes S to XL', 'A block-printed kurta with straight pants.', 1],
-  ['Handloom Nook', 'Clothing', 'Handloom Cotton Shirt', 999, 12, 3, 'Sizes S to XL', 'A breathable handloom shirt for men.', 0],
-  ['Bagru Block Prints', 'Clothing', 'Block-printed Night Suit', 899, 15, 3, 'Sizes S to XL', 'A soft cotton night suit with a small print.', 0],
-  ['Handloom Nook', 'Clothing', 'Khadi Kurta', 849, 15, 3, 'Sizes S to XL', 'A hand-spun khadi kurta for everyday wear.', 0],
-  ['Terracotta Corner', 'Festive and puja', 'Brass-finish Puja Bell', 349, 15, 3, '1 piece', 'A clay bell with a brass finish for daily puja.', 1],
-  ['Chooda Lane', 'Festive and puja', 'Decorated Rakhi Set', 299, 30, 6, 'Set of 3', 'Handmade rakhis with beads and threads.', 1],
-  ['Mithila Rang', 'Festive and puja', 'Hand-painted Kalash', 599, 10, 2, '15 cm', 'A clay kalash painted with Madhubani motifs.', 1],
-  ['Terracotta Corner', 'Festive and puja', 'Dhoop Stick Holder', 199, 25, 5, '1 piece', 'A clay holder for dhoop sticks and cones.', 0],
-  ['Neem Leaf Naturals', 'Festive and puja', 'Cow Dung Dhoop Cones', 149, 40, 8, 'Pack of 40', 'Natural dhoop cones with camphor and guggal.', 0],
-  ['Chilli Lane Pantry', 'Food and spices', 'Mango Pickle', 220, 30, 6, '500 g', 'Raw mango pieces in mustard oil and spices.', 1],
-  ['Chilli Lane Pantry', 'Food and spices', 'Lemon Pickle', 190, 30, 6, '400 g', 'Sweet and sour lemon pickle, sun-cured.', 0],
-  ['Chilli Lane Pantry', 'Food and spices', 'Garam Masala', 140, 40, 8, '100 g', 'Freshly ground whole spices for curries.', 0],
-  ['Chilli Lane Pantry', 'Food and spices', 'Mixed Vegetable Pickle', 210, 25, 5, '400 g', 'Carrot, cauliflower and chilli in mustard oil.', 0],
-  ['Thekua Ghar', 'Fresh and organic', 'Organic Brown Rice', 180, 30, 6, '1 kg', 'Unpolished brown rice from small farms.', 0],
-  ['Thekua Ghar', 'Fresh and organic', 'Cold-pressed Mustard Oil', 290, 25, 5, '1 litre', 'Kachi ghani mustard oil, pressed slowly.', 0],
-  ['Thekua Ghar', 'Fresh and organic', 'Organic Moong Dal', 160, 30, 6, '1 kg', 'Split green gram, cleaned and sorted by hand.', 0],
-  ['Chilli Lane Pantry', 'Fresh and organic', 'A2 Cow Ghee', 899, 15, 3, '500 ml', 'Ghee churned the bilona way from curd.', 1],
-  ['Thekua Ghar', 'Fresh and organic', 'Organic Wheat Atta', 120, 40, 8, '2 kg', 'Stone-ground whole wheat flour.', 0],
-  ['Thekua Ghar', 'Fresh and organic', 'Ragi Flour', 110, 30, 6, '1 kg', 'Finger millet flour for rotis and porridge.', 0],
-  ['Mithila Rang', 'Gifts and crafts', 'Madhubani Painted Bookmark Set', 199, 30, 6, 'Set of 4', 'Hand-painted paper bookmarks with tassels.', 1],
-  ['Terracotta Corner', 'Gifts and crafts', 'Clay Ganesha Idol', 450, 12, 3, '12 cm', 'A small hand-shaped Ganesha in natural clay.', 1],
-  ['Woolly Hook Studio', 'Gifts and crafts', 'Crochet Sunflower Pot', 399, 15, 3, '1 pot', 'A forever sunflower in a small pot.', 1],
-  ['Chilli Lane Pantry', 'Gifts and crafts', 'Festive Sweets Hamper', 999, 10, 2, '1 hamper', 'Thekua, khaja and tilkut in a reusable basket.', 1],
-  ['Neem Leaf Naturals', 'Health and wellness', 'Ashwagandha Powder', 249, 30, 6, '100 g', 'Pure ashwagandha root powder.', 0],
-  ['Thekua Ghar', 'Health and wellness', 'Moringa Leaf Powder', 199, 30, 6, '100 g', 'Shade-dried moringa leaves, finely powdered.', 0],
-  ['Neem Leaf Naturals', 'Health and wellness', 'Triphala Churna', 149, 30, 6, '100 g', 'A classic blend of amla, haritaki and bibhitaki.', 0],
-  ['Chilli Lane Pantry', 'Health and wellness', 'Kadha Immunity Mix', 220, 25, 5, '100 g', 'Tulsi, ginger, pepper and cinnamon for a warm kadha.', 0],
-  ['Thekua Ghar', 'Health and wellness', 'Chia and Flax Seed Mix', 260, 25, 5, '250 g', 'Roasted flax and chia seeds for salads and smoothies.', 0],
-  ['Neem Leaf Naturals', 'Health and wellness', 'Pain Relief Herbal Oil', 299, 20, 4, '100 ml', 'Mustard oil with camphor, ajwain and garlic.', 0],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Baby Rattle Set', 399, 15, 3, 'Set of 2', 'Soft crochet rattles with a gentle bell inside.', 1],
+  ['Handloom Nook', 'Kids and pets', 'Organic Cotton Baby Jhabla Set', 549, 20, 4, '0 to 6 months, set of 3', 'Breathable front-open cotton jhablas for newborns.', 1],
+  ['Handloom Nook', 'Kids and pets', 'Muslin Baby Wrap Blanket', 699, 15, 3, '110 x 110 cm', 'A four-layer muslin blanket that gets softer with every wash.', 1],
+  ['Bagru Block Prints', 'Kids and pets', 'Cotton Baby Nappies', 449, 25, 5, 'Pack of 6', 'Reusable cloth nappies in soft cotton.', 0],
+  ['Neem Leaf Naturals', 'Kids and pets', 'Baby Massage Oil', 299, 30, 6, '200 ml', 'Cold-pressed sesame and almond oil for a gentle daily massage.', 0],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Baby Mittens', 249, 20, 4, '0 to 6 months', 'Warm crochet mittens with a drawstring cuff.', 1],
+  ['Handloom Nook', 'Clothing and accessories', 'Jute Shopping Tote', 349, 30, 6, '1 bag', 'A sturdy jute tote with cotton handles for daily shopping.', 0],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Block-printed Laptop Sleeve', 799, 12, 3, 'Fits 14 inch', 'A padded cotton sleeve with a Bagru print.', 1],
+  ['Mithila Rang', 'Clothing and accessories', 'Madhubani Painted Clutch', 990, 8, 2, '1 clutch', 'A silk clutch hand-painted with a Madhubani lotus.', 1],
+  ['Handloom Nook', 'Clothing and accessories', 'Cotton Lunch Bag', 299, 25, 5, '1 bag', 'An insulated cotton lunch bag with a zip.', 0],
+  ['Woolly Hook Studio', 'Clothing and accessories', 'Crochet Mobile Pouch', 349, 20, 4, 'Fits most phones', 'A crochet sling pouch for your phone and cards.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Neem and Tulsi Soap', 149, 50, 10, '100 g', 'A cold-process soap with neem and tulsi for daily use.', 0],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Rose and Sandalwood Soap', 179, 40, 8, '100 g', 'A gentle soap with rose petals and sandalwood.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Bhringraj Hair Oil', 349, 30, 6, '200 ml', 'Coconut oil slow-cooked with bhringraj and amla.', 0],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Haldi Chandan Ubtan', 249, 30, 6, '100 g', 'A face pack of turmeric, sandalwood and gram flour.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Rose Attar Roll-on', 399, 20, 4, '8 ml', 'A traditional rose attar made in Kannauj.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Beeswax Lip Balm', 149, 40, 8, '10 g', 'Beeswax and shea butter for dry lips.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Aloe Vera Gel', 199, 30, 6, '150 g', 'Fresh aloe vera gel for skin and hair.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Mixed Fruit Jam', 220, 25, 5, '250 g', 'Jam from seasonal fruits with no added colour.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Wild Forest Honey', 360, 20, 4, '500 g', 'Raw honey collected from forest hives.', 1],
+  ['Thekua Ghar', 'Pantry and spices', 'Roasted Poha', 90, 40, 8, '500 g', 'Thick poha flakes, ready for a quick breakfast.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Millet Muesli', 280, 25, 5, '400 g', 'Ragi and jowar flakes with nuts and seeds.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Almond Butter', 420, 15, 3, '250 g', 'Roasted almonds ground smooth, nothing added.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Amla Murabba', 240, 20, 4, '500 g', 'Whole gooseberries slow-cooked in jaggery syrup.', 1],
+  ['Neem Leaf Naturals', 'Home and kitchen', 'Microfibre Kitchen Cloths', 249, 30, 6, 'Pack of 4', 'Quick-drying cloths that wipe without streaks.', 0],
+  ['Neem Leaf Naturals', 'Home and kitchen', 'Coconut Coir Brush', 149, 30, 6, '1 brush', 'A stiff coir brush for clay pots and tiles.', 0],
+  ['Neem Leaf Naturals', 'Home and kitchen', 'Soapnut Dish Wash Liquid', 199, 30, 6, '500 ml', 'A gentle dish wash made from soapnuts.', 0],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Orange and Clove Soap Gift Box', 449, 25, 5, 'Box of 4', 'Four cold-process soaps with orange peel and clove, tied with twine and dried orange.', 1],
+  ['Handloom Nook', 'Home and kitchen', 'Cotton Mop Refill', 299, 20, 4, '1 refill', 'A thick cotton mop head that fits most handles.', 0],
+  ['Neem Leaf Naturals', 'Home and kitchen', 'Loofah Dish Scrubbers', 129, 40, 8, 'Pack of 3', 'Natural loofah scrubbers that compost after use.', 0],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Cotton Kurta Set', 1299, 12, 3, 'Sizes S to XL', 'A block-printed kurta with straight pants.', 1],
+  ['Handloom Nook', 'Clothing and accessories', 'Handloom Cotton Shirt', 999, 12, 3, 'Sizes S to XL', 'A breathable handloom shirt for men.', 0],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Block-printed Night Suit', 899, 15, 3, 'Sizes S to XL', 'A soft cotton night suit with a small print.', 0],
+  ['Handloom Nook', 'Clothing and accessories', 'Khadi Kurta', 849, 15, 3, 'Sizes S to XL', 'A hand-spun khadi kurta for everyday wear.', 0],
+  ['Terracotta Corner', 'Gifts and festive', 'Brass-finish Puja Bell', 349, 15, 3, '1 piece', 'A clay bell with a brass finish for daily puja.', 1],
+  ['Chooda Lane', 'Gifts and festive', 'Decorated Rakhi Set', 299, 30, 6, 'Set of 3', 'Handmade rakhis with beads and threads.', 1],
+  ['Mithila Rang', 'Gifts and festive', 'Hand-painted Kalash', 599, 10, 2, '15 cm', 'A clay kalash painted with Madhubani motifs.', 1],
+  ['Terracotta Corner', 'Gifts and festive', 'Dhoop Stick Holder', 199, 25, 5, '1 piece', 'A clay holder for dhoop sticks and cones.', 0],
+  ['Neem Leaf Naturals', 'Gifts and festive', 'Cow Dung Dhoop Cones', 149, 40, 8, 'Pack of 40', 'Natural dhoop cones with camphor and guggal.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Mango Pickle', 220, 30, 6, '500 g', 'Raw mango pieces in mustard oil and spices.', 1],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Lemon Pickle', 190, 30, 6, '400 g', 'Sweet and sour lemon pickle, sun-cured.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Garam Masala', 140, 40, 8, '100 g', 'Freshly ground whole spices for curries.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Mixed Vegetable Pickle', 210, 25, 5, '400 g', 'Carrot, cauliflower and chilli in mustard oil.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Organic Brown Rice', 180, 30, 6, '1 kg', 'Unpolished brown rice from small farms.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Cold-pressed Mustard Oil', 290, 25, 5, '1 litre', 'Kachi ghani mustard oil, pressed slowly.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Organic Moong Dal', 160, 30, 6, '1 kg', 'Split green gram, cleaned and sorted by hand.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'A2 Cow Ghee', 899, 15, 3, '500 ml', 'Ghee churned the bilona way from curd.', 1],
+  ['Thekua Ghar', 'Pantry and spices', 'Organic Wheat Atta', 120, 40, 8, '2 kg', 'Stone-ground whole wheat flour.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Ragi Flour', 110, 30, 6, '1 kg', 'Finger millet flour for rotis and porridge.', 0],
+  ['Mithila Rang', 'Gifts and festive', 'Madhubani Painted Bookmark Set', 199, 30, 6, 'Set of 4', 'Hand-painted paper bookmarks with tassels.', 1],
+  ['Terracotta Corner', 'Gifts and festive', 'Clay Ganesha Idol', 450, 12, 3, '12 cm', 'A small hand-shaped Ganesha in natural clay.', 1],
+  ['Woolly Hook Studio', 'Home decor', 'Crochet Sunflower Pot', 399, 15, 3, '1 pot', 'A forever sunflower in a small pot.', 1],
+  ['Thekua Ghar', 'Gifts and festive', 'Festive Sweets Hamper', 999, 10, 2, '1 hamper', 'Thekua, khaja and tilkut in a reusable basket.', 1],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Ashwagandha Powder', 249, 30, 6, '100 g', 'Pure ashwagandha root powder.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Moringa Leaf Powder', 199, 30, 6, '100 g', 'Shade-dried moringa leaves, finely powdered.', 0],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Triphala Churna', 149, 30, 6, '100 g', 'A classic blend of amla, haritaki and bibhitaki.', 0],
+  ['Chilli Lane Pantry', 'Tea and coffee', 'Kadha Immunity Mix', 220, 25, 5, '100 g', 'Tulsi, ginger, pepper and cinnamon for a warm kadha.', 0],
+  ['Thekua Ghar', 'Pantry and spices', 'Chia and Flax Seed Mix', 260, 25, 5, '250 g', 'Roasted flax and chia seeds for salads and smoothies.', 0],
+  ['Neem Leaf Naturals', 'Beauty and wellness', 'Pain Relief Herbal Oil', 299, 20, 4, '100 ml', 'Mustard oil with camphor, ajwain and garlic.', 0],
   ['Terracotta Corner', 'Home and kitchen', 'Clay Dahi Handi', 320, 15, 3, '1 litre', 'A clay pot that sets thick, cool curd.', 0],
   ['Terracotta Corner', 'Home and kitchen', 'Clay Tawa', 540, 10, 2, '25 cm', 'An unglazed clay tawa for rotis and dosas.', 0],
-  ['Handloom Nook', 'Home and kitchen', 'Cotton Apron', 349, 20, 4, 'Free size', 'A block-printed cotton apron with a front pocket.', 1],
+  ['Bagru Block Prints', 'Home and kitchen', 'Cotton Apron', 349, 20, 4, 'Free size', 'A block-printed cotton apron with a front pocket.', 1],
   ['Mithila Rang', 'Home decor', 'Madhubani Wall Plate', 899, 8, 2, '30 cm', 'A wooden wall plate painted with a tree of life.', 1],
   ['Terracotta Corner', 'Home decor', 'Terracotta Wind Chime', 450, 12, 3, '50 cm', 'Clay bells that ring softly in the breeze.', 1],
   ['Woolly Hook Studio', 'Home decor', 'Crochet Cushion Cover', 599, 15, 3, '40 x 40 cm', 'A crochet cover in cotton yarn.', 1],
@@ -796,19 +833,19 @@ const MAKER_PRODUCTS = [
   ['Chooda Lane', 'Jewellery', 'Oxidised Silver Jhumkas', 349, 25, 5, '1 pair', 'Oxidised jhumkas with small ghungroos.', 1],
   ['Mithila Rang', 'Jewellery', 'Madhubani Painted Pendant', 299, 20, 4, '45 cm chain', 'A wooden pendant painted with a Madhubani fish.', 1],
   ['Chooda Lane', 'Jewellery', 'Kundan Maang Tikka', 599, 12, 3, '1 piece', 'A kundan maang tikka for weddings and festivals.', 1],
-  ['Terracotta Corner', 'Jewellery', 'Terracotta Jhumka Earrings', 249, 20, 4, '1 pair', 'Light clay jhumkas painted by hand.', 1],
+  ['Chooda Lane', 'Jewellery', 'Terracotta Jhumka Earrings', 249, 20, 4, '1 pair', 'Light clay jhumkas painted by hand.', 1],
   ['Chilli Lane Pantry', 'Pantry and spices', 'Kashmiri Red Chilli Powder', 160, 30, 6, '200 g', 'Bright and mild chilli powder for colour.', 0],
   ['Chilli Lane Pantry', 'Pantry and spices', 'Coriander Powder', 90, 40, 8, '200 g', 'Stone-ground coriander seeds.', 0],
   ['Chilli Lane Pantry', 'Pantry and spices', 'Black Pepper Whole', 240, 25, 5, '100 g', 'Bold whole pepper from Kerala farms.', 0],
   ['Chilli Lane Pantry', 'Pantry and spices', 'Green Cardamom', 340, 20, 4, '50 g', 'Fragrant green cardamom pods.', 1],
   ['Thekua Ghar', 'Pantry and spices', 'Panch Phoron', 90, 30, 6, '100 g', 'A Bihari five-seed tempering mix.', 0],
   ['Chilli Lane Pantry', 'Pantry and spices', 'Hing Powder', 190, 25, 5, '50 g', 'Strong asafoetida for dal and sabzi.', 0],
-  ['Woolly Hook Studio', 'Pet care', 'Crochet Pet Toy Ball', 199, 25, 5, '1 ball', 'A soft crochet ball with a squeaker.', 0],
-  ['Handloom Nook', 'Pet care', 'Cotton Pet Collar', 249, 20, 4, 'Sizes S to L', 'A padded cotton collar with a steel buckle.', 0],
-  ['Terracotta Corner', 'Pet care', 'Clay Pet Food Bowl', 299, 20, 4, '15 cm', 'A heavy clay bowl that does not tip over.', 0],
-  ['Neem Leaf Naturals', 'Pet care', 'Neem Pet Shampoo', 299, 20, 4, '200 ml', 'A mild neem shampoo for dogs and cats.', 0],
-  ['Handloom Nook', 'Pet care', 'Handwoven Pet Blanket', 549, 12, 3, '70 x 90 cm', 'A soft, washable blanket for a pet bed or sofa.', 0],
-  ['Woolly Hook Studio', 'Pet care', 'Crochet Cat Toy Mice', 249, 20, 4, 'Set of 3', 'Small crochet mice filled with catnip.', 0],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Pet Toy Ball', 199, 25, 5, '1 ball', 'A soft crochet ball with a squeaker.', 0],
+  ['Handloom Nook', 'Kids and pets', 'Cotton Pet Collar', 249, 20, 4, 'Sizes S to L', 'A padded cotton collar with a steel buckle.', 0],
+  ['Terracotta Corner', 'Kids and pets', 'Clay Pet Food Bowl', 299, 20, 4, '15 cm', 'A heavy clay bowl that does not tip over.', 0],
+  ['Neem Leaf Naturals', 'Kids and pets', 'Neem Pet Shampoo', 299, 20, 4, '200 ml', 'A mild neem shampoo for dogs and cats.', 0],
+  ['Handloom Nook', 'Kids and pets', 'Handwoven Pet Blanket', 549, 12, 3, '70 x 90 cm', 'A soft, washable blanket for a pet bed or sofa.', 0],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Cat Toy Mice', 249, 20, 4, 'Set of 3', 'Small crochet mice filled with catnip.', 0],
   ['Green Thumb Nursery', 'Plants and garden', 'Money Plant in Ceramic Pot', 349, 20, 4, 'Pot 12 cm', 'An easy indoor money plant in a white pot.', 1],
   ['Green Thumb Nursery', 'Plants and garden', 'Snake Plant', 449, 15, 3, 'Pot 15 cm', 'A hardy plant that cleans indoor air.', 1],
   ['Green Thumb Nursery', 'Plants and garden', 'Tulsi Plant', 199, 25, 5, 'Pot 12 cm', 'A healthy holy basil plant for your courtyard.', 1],
@@ -817,30 +854,29 @@ const MAKER_PRODUCTS = [
   ['Green Thumb Nursery', 'Plants and garden', 'Garden Tool Set', 499, 15, 3, 'Set of 3', 'A trowel, a rake and a weeder with wooden handles.', 1],
   ['Thekua Ghar', 'Snacks and sweets', 'Makhana Roasted Peri Peri', 220, 30, 6, '100 g', 'Crunchy fox nuts roasted with a peri peri spice.', 0],
   ['Thekua Ghar', 'Snacks and sweets', 'Litti Chokha Ready Mix', 240, 25, 5, 'Serves 4', 'Sattu filling and spices for homemade litti.', 0],
-  ['Mithila Rang', 'Stationery and prints', 'Handmade Paper Diary', 349, 25, 5, 'A5, 160 pages', 'A diary of handmade paper with a printed cover.', 1],
-  ['Handloom Nook', 'Stationery and prints', 'Fabric Pencil Pouch', 199, 25, 5, '1 pouch', 'A zip pouch in block-printed cotton.', 0],
-  ['Mithila Rang', 'Stationery and prints', 'Madhubani Art Postcards', 199, 30, 6, 'Set of 10', 'Postcards printed from original Madhubani paintings.', 1],
-  ['Mithila Rang', 'Stationery and prints', 'Seed Paper Notebook', 249, 20, 4, 'A6, 80 pages', 'A notebook whose cover can be planted to grow flowers.', 1],
+  ['Mithila Rang', 'Gifts and festive', 'Handmade Paper Diary', 349, 25, 5, 'A5, 160 pages', 'A diary of handmade paper with a printed cover.', 1],
+  ['Bagru Block Prints', 'Clothing and accessories', 'Fabric Pencil Pouch', 199, 25, 5, '1 pouch', 'A zip pouch in block-printed cotton.', 0],
+  ['Mithila Rang', 'Gifts and festive', 'Madhubani Art Postcards', 199, 30, 6, 'Set of 10', 'Postcards printed from original Madhubani paintings.', 1],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Darjeeling Leaf Tea', 420, 20, 4, '100 g', 'A light first-flush Darjeeling leaf tea.', 1],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Assam CTC Tea', 260, 30, 6, '500 g', 'Strong Assam CTC for a perfect cup of chai.', 0],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Kashmiri Kahwa', 320, 20, 4, '100 g', 'Green tea with saffron, cardamom and almonds.', 1],
   ['Chilli Lane Pantry', 'Tea and coffee', 'Coorg Coffee Beans', 450, 15, 3, '250 g', 'Medium-roast arabica beans from Coorg.', 0],
   ['Thekua Ghar', 'Tea and coffee', 'Lemongrass Herbal Tea', 220, 25, 5, '100 g', 'Caffeine-free lemongrass and ginger tea.', 0],
-  ['Terracotta Corner', 'Tea and coffee', 'Clay Kulhad Set', 299, 20, 4, 'Set of 6', 'Small clay cups that give chai an earthy taste.', 1],
-  ['Woolly Hook Studio', 'Toys and games', 'Crochet Teddy Bear', 599, 12, 3, '25 cm', 'A soft cotton crochet teddy.', 1],
-  ['Terracotta Corner', 'Toys and games', 'Wooden Spinning Top Lattu', 149, 30, 6, 'Set of 2', 'Classic wooden lattus with a cord.', 1],
-  ['Mithila Rang', 'Toys and games', 'Wooden Pallanguzhi Board', 899, 8, 2, '1 board', 'A folding board for the traditional counting game.', 1],
-  ['Woolly Hook Studio', 'Toys and games', 'Crochet Finger Puppets', 349, 15, 3, 'Set of 5', 'Animal finger puppets for story time.', 1],
-  ['Terracotta Corner', 'Toys and games', 'Wooden Rattle Toy', 249, 20, 4, '1 piece', 'A smooth wooden rattle with natural colours.', 1],
-  ['Mithila Rang', 'Toys and games', 'Snakes and Ladders Cloth Board', 499, 12, 3, '60 x 60 cm', 'A hand-painted cloth board with wooden counters.', 1],
+  ['Terracotta Corner', 'Home and kitchen', 'Clay Kulhad Set', 299, 20, 4, 'Set of 6', 'Small clay cups that give chai an earthy taste.', 1],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Teddy Bear', 599, 12, 3, '25 cm', 'A soft cotton crochet teddy.', 1],
+  ['Mithila Rang', 'Kids and pets', 'Wooden Spinning Top Lattu', 149, 30, 6, 'Set of 2', 'Classic wooden lattus with a cord.', 1],
+  ['Mithila Rang', 'Kids and pets', 'Wooden Pallanguzhi Board', 899, 8, 2, '1 board', 'A folding board for the traditional counting game.', 1],
+  ['Woolly Hook Studio', 'Kids and pets', 'Crochet Finger Puppets', 349, 15, 3, 'Set of 5', 'Animal finger puppets for story time.', 1],
+  ['Mithila Rang', 'Kids and pets', 'Wooden Rattle Toy', 249, 20, 4, '1 piece', 'A smooth wooden rattle with natural colours.', 1],
+  ['Mithila Rang', 'Kids and pets', 'Snakes and Ladders Cloth Board', 499, 12, 3, '60 x 60 cm', 'A hand-painted cloth board with wooden counters.', 1],
   // Products added with the owner's own photo board (2026-11-28).
-  ['Chilli Lane Pantry', 'Food and spices', 'Hot Red Chilli Sauce', 180, 30, 6, '250 ml', 'A thin, fiery sauce of fresh red chillies and vinegar.', 0],
-  ['Chilli Lane Pantry', 'Food and spices', 'Crispy Chilli Oil', 240, 25, 5, '200 g', 'Crunchy chilli flakes and fried garlic in oil.', 1],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Hot Red Chilli Sauce', 180, 30, 6, '250 ml', 'A thin, fiery sauce of fresh red chillies and vinegar.', 0],
+  ['Chilli Lane Pantry', 'Pantry and spices', 'Crispy Chilli Oil', 240, 25, 5, '200 g', 'Crunchy chilli flakes and fried garlic in oil.', 1],
   ['Terracotta Corner', 'Home and kitchen', 'Masala Dabba Spice Box', 899, 10, 2, '7 bowls', 'A round spice box with seven bowls and a small spoon.', 1],
   ['Terracotta Corner', 'Home and kitchen', 'Terracotta Water Bottle', 450, 15, 3, '1 litre', 'A clay bottle that keeps water cool, with a cork lid.', 1],
   ['Terracotta Corner', 'Home and kitchen', 'Clay Cooking Handi Set', 1199, 8, 2, 'Set of 3', 'Three unglazed clay pots for slow cooking, with a wooden spoon.', 0],
   ['Terracotta Corner', 'Home decor', 'Terracotta Hanging Lamp', 1299, 8, 2, '30 cm tall', 'A cut-work clay lantern that throws patterns on the wall.', 1],
-  ['Handloom Nook', 'Clothing', 'Printed Cotton Stole', 549, 20, 4, '2 m', 'A light cotton stole with block-printed borders.', 1],
+  ['Handloom Nook', 'Clothing and accessories', 'Printed Cotton Stole', 549, 20, 4, '2 m', 'A light cotton stole with block-printed borders.', 1],
   ['Thekua Ghar', 'Snacks and sweets', 'Kaju Katli and Laddoo Box', 799, 15, 3, '500 g', 'A festive tray of kaju katli, besan laddoo and barfi.', 1],
   ['Mithila Rang', 'Home and kitchen', 'Hand-painted Wooden Spoons', 499, 15, 3, 'Set of 5', 'Wooden spoons painted with small flowers by hand.', 1],
   ['Green Thumb Nursery', 'Plants and garden', 'Wooden Plant Stand', 1499, 6, 2, '3 tiers', 'A wooden stand with three tiers for pots indoors.', 0],
@@ -863,6 +899,8 @@ async function addMakerShops() {
       }
     }
   }
+  // Some first sample products now belong to these shops (catalogue team): add any still missing (never twice).
+  await addMoreSampleProducts([...SAMPLE_CATEGORIES.map((category) => category.name), ...MORE_CATEGORIES.map(([name]) => name)]);
   // The Christmas products live in their own Christmas category (moved there once, in databases that had them elsewhere).
   const christmas = await db.get("SELECT id FROM categories WHERE name = 'Christmas'");
   if (christmas) {
@@ -874,7 +912,7 @@ async function addMakerShops() {
   for (const [shopName, category, name, price, stock, low, size, description, giftable] of MAKER_PRODUCTS) {
     const seller = await db.get('SELECT id FROM sellers WHERE shop_name = ?', shopName);
     const categoryRow = await db.get('SELECT id FROM categories WHERE name = ?', category);
-    if (!seller || !categoryRow || await db.get('SELECT 1 FROM products WHERE name = ? AND seller_id = ?', name, seller.id)) continue;
+    if (!seller || !categoryRow || await db.get('SELECT 1 FROM products WHERE name = ?', name)) continue;
     await db.run(`
       INSERT INTO products (seller_id, category_id, name, description, emoji, price, stock, low_stock_level, active, deleted,
                             created_at, giftable, size_label)
@@ -882,6 +920,151 @@ async function addMakerShops() {
     seller.id, categoryRow.id, name, description, rupees(price), stock, low, nowIso(), giftable, size);
   }
 }
+
+// ---------- The tidier catalogue (catalogue team, 2026-11-30) ----------
+// 22 overlapping categories became 11 (plus Christmas). Survivors keep their id (some got a new name); the others are
+// MERGED: their products move to the survivor and the old row stays, marked merged_into, hidden from every list.
+// Old addresses (/category/food-and-spices) move to the new one (OLD_CATEGORY_SLUGS, used by routes/storefront.js).
+const CATEGORY_RENAMES = [
+  ['Clothing', 'Clothing and accessories'], ['Beauty and personal care', 'Beauty and wellness'],
+  ['Baby care', 'Kids and pets'], ['Festive and puja', 'Gifts and festive'],
+];
+const CATEGORY_MERGES = [
+  ['Food and spices', 'Pantry and spices'], ['Fresh and organic', 'Pantry and spices'], ['Breakfast and spreads', 'Pantry and spices'],
+  ['Cleaning essentials', 'Home and kitchen'], ['Bags and accessories', 'Clothing and accessories'],
+  ['Health and wellness', 'Beauty and wellness'], ['Toys and games', 'Kids and pets'], ['Pet care', 'Kids and pets'],
+  ['Gifts and crafts', 'Gifts and festive'], ['Stationery and prints', 'Gifts and festive'],
+  ...CATEGORY_RENAMES, // in case a renamed category's new name was already taken: then it is merged instead
+];
+const categorySlug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// { 'food-and-spices': 'pantry-and-spices', 'clothing': 'clothing-and-accessories', ... }
+const OLD_CATEGORY_SLUGS = Object.fromEntries(CATEGORY_MERGES.map(([oldName, newName]) => [categorySlug(oldName), categorySlug(newName)]));
+
+// The shops' old descriptions, changed so each shop's words match what it really sells (only when the seller has not
+// written their own since).
+const OLD_SHOP_DESCRIPTIONS = {
+  'Chilli Lane Pantry': 'Small-batch chilli pickles, hot sauces and spice mixes, made in our own kitchen.',
+  'Terracotta Corner': 'Hand-made clay pots, cups and lamps from a family pottery.',
+  'Handloom Nook': 'Soft cotton stoles, towels and bags woven on hand looms.',
+  'Thekua Ghar': 'Festive Bihari sweets and snacks, fried in pure desi ghee in a home kitchen.',
+  'Mithila Rang': 'Hand-painted Madhubani art on wood, paper and cloth, by women artists from Mithila.',
+  'Chooda Lane': 'Bridal chooda, latkans and festive puja sets, finished by hand.',
+  'Bagru Block Prints': 'Hand-block printed mulmul sarees and dupattas in natural dyes.',
+  'Neem Leaf Naturals': 'Cold-process soaps, hair oils, ubtan and attars made in small batches.',
+};
+
+// Every sample product as { shop, category, name } (where it lives now).
+function sampleProductHomes() {
+  const homes = [];
+  for (const [shop, products] of Object.entries(SAMPLE_PRODUCTS)) for (const p of products) homes.push({ shop, category: p.category, name: p.name });
+  for (const [shop, category, name] of [...MORE_PRODUCTS, ...MAKER_PRODUCTS]) homes.push({ shop, category, name });
+  return homes;
+}
+
+// Runs once (the settings row remembers it). A brand-new database has no categories yet: it is simply marked done,
+// because the sample data above is already written in the merged form.
+async function tidyCatalogue() {
+  if (await db.get("SELECT 1 FROM settings WHERE key = 'catalogue_v1'")) return;
+  if ((await db.get('SELECT COUNT(*) AS n FROM categories')).n > 0) {
+    await mergeCategories();
+    await placeSampleProducts();
+    await replaceDishonestSampleProducts();
+    for (const [shop, oldText] of Object.entries(OLD_SHOP_DESCRIPTIONS)) {
+      const fresh = [...SAMPLE_SHOPS, ...MAKER_SHOPS].find((row) => row.shop_name === shop);
+      await db.run('UPDATE sellers SET description = ? WHERE shop_name = ? AND description = ?', fresh.description, shop, oldText);
+    }
+    for (const [oldSlug, newSlug] of Object.entries(OLD_CATEGORY_SLUGS)) {
+      await db.run('UPDATE promo_cards SET link = ? WHERE link = ?', '/category/' + newSlug, '/category/' + oldSlug);
+    }
+    // Kids and pets (once Baby care) takes the new tile photo: its old one showed baby clothes only.
+    const kids = await db.get("SELECT id, photo FROM categories WHERE name = 'Kids and pets'");
+    if (kids && kids.photo) {
+      await db.run('UPDATE categories SET photo = NULL WHERE id = ?', kids.id);
+      await deletePhoto(kids.photo);
+    }
+  }
+  await db.run("INSERT INTO settings (key, value) VALUES ('catalogue_v1', 'done')");
+}
+
+// Renames the survivors, then moves every product of a merged category to its survivor and marks the old row.
+async function mergeCategories() {
+  for (const [oldName, newName] of CATEGORY_RENAMES) {
+    if (!(await db.get('SELECT 1 FROM categories WHERE name = ?', newName))) await db.run('UPDATE categories SET name = ? WHERE name = ?', newName, oldName);
+  }
+  for (const [oldName, newName] of CATEGORY_MERGES) {
+    const from = await db.get('SELECT id FROM categories WHERE name = ? AND merged_into IS NULL', oldName);
+    const into = await db.get('SELECT id FROM categories WHERE name = ? AND merged_into IS NULL', newName);
+    if (!from || !into || from.id === into.id) continue;
+    await db.run('UPDATE products SET category_id = ? WHERE category_id = ?', into.id, from.id);
+    await db.run('UPDATE categories SET merged_into = ? WHERE id = ?', into.id, from.id);
+  }
+}
+
+// Puts each sample product in its category and its fitting shop. A product that is already in an order keeps its shop.
+async function placeSampleProducts() {
+  const shopNames = [...SAMPLE_SHOPS, ...MAKER_SHOPS].map((shop) => shop.shop_name);
+  const sampleShopIds = (await db.all('SELECT id FROM sellers WHERE shop_name = ANY(?)', shopNames)).map((row) => row.id);
+  for (const { shop, category, name } of sampleProductHomes()) {
+    const categoryRow = await db.get('SELECT id FROM categories WHERE name = ? AND merged_into IS NULL', category);
+    const seller = await db.get('SELECT id FROM sellers WHERE shop_name = ?', shop);
+    if (categoryRow) await db.run('UPDATE products SET category_id = ? WHERE name = ? AND seller_id = ANY(?)', categoryRow.id, name, sampleShopIds);
+    if (seller) {
+      await db.run(`UPDATE products SET seller_id = ? WHERE name = ? AND seller_id <> ? AND seller_id = ANY(?)
+        AND NOT EXISTS (SELECT 1 FROM order_items WHERE order_items.product_id = products.id)`, seller.id, name, seller.id, sampleShopIds);
+    }
+  }
+}
+
+// Two sample products whose photos were not honest: the floor cleaner (a factory jug with another company's label)
+// becomes a soap gift box with its own photo; the seed paper notebook (a plain lined notebook) is switched off.
+// Nothing is deleted. A product already in an order is only switched off, so its orders and reviews stay true.
+async function replaceDishonestSampleProducts() {
+  const cleaner = await db.get("SELECT id, photo FROM products WHERE name = 'Neem Floor Cleaner'");
+  if (cleaner) {
+    const ordered = await db.get('SELECT 1 FROM order_items WHERE product_id = ?', cleaner.id);
+    const beauty = await db.get("SELECT id FROM categories WHERE name = 'Beauty and wellness' AND merged_into IS NULL");
+    if (ordered || !beauty) {
+      await db.run('UPDATE products SET active = 0 WHERE id = ?', cleaner.id);
+    } else {
+      await db.run(`UPDATE products SET name = 'Orange and Clove Soap Gift Box', category_id = ?, price = ?, size_label = 'Box of 4', giftable = 1,
+        description = 'Four cold-process soaps with orange peel and clove, tied with twine and dried orange.', photo = NULL WHERE id = ?`,
+      beauty.id, rupees(449), cleaner.id);
+      await deletePhoto(cleaner.photo); // the sample photo of the new name fills it at start-up
+    }
+  }
+  await db.run("UPDATE products SET active = 0 WHERE name = 'Seed Paper Notebook'");
+  await db.run(`UPDATE products SET description = 'A notebook with a hand-block printed kraft cover and plain pages.'
+    WHERE name = 'Block-printed Notebook' AND description = 'A cotton-covered notebook with plain pages.'`);
+}
+
+// Fills the details list (sample-details.js) of every sample product that has none yet. Done once.
+async function addSampleDetails() {
+  if (await db.get("SELECT 1 FROM settings WHERE key = 'sample_details_v1'")) return;
+  const { sampleDetails } = require('./sample-details');
+  const names = sampleProductHomes().map((home) => home.name);
+  const rows = await db.all(`
+    SELECT products.id, products.name, products.size_label, sellers.shop_name, sellers.city, categories.name AS category_name
+    FROM products JOIN sellers ON sellers.id = products.seller_id JOIN categories ON categories.id = products.category_id
+    WHERE products.details = '' AND products.name = ANY(?)`, names);
+  for (const row of rows) await db.run('UPDATE products SET details = ? WHERE id = ?', JSON.stringify(sampleDetails(row)), row.id);
+  await db.run("INSERT INTO settings (key, value) VALUES ('sample_details_v1', 'done')");
+}
+
+// Extra sample photos (sample-photos/gallery-<product>-2.jpg, -3.jpg ...) for products that have no extra photos yet.
+async function addSampleGalleryPhotos() {
+  if (await db.get("SELECT 1 FROM settings WHERE key = 'sample_gallery_v1'")) return;
+  const files = fs.existsSync(SAMPLE_PHOTOS_DIR) ? fs.readdirSync(SAMPLE_PHOTOS_DIR).filter((file) => /^gallery-.+-\d\.jpg$/.test(file)).sort() : [];
+  for (const file of files) {
+    const [, slug, number] = /^gallery-(.+)-(\d)\.jpg$/.exec(file);
+    const product = (await db.all('SELECT id, name FROM products')).find((row) => categorySlug(row.name) === slug);
+    if (!product) continue;
+    const newName = crypto.randomBytes(16).toString('hex') + '.jpg';
+    await savePhotoBytes(newName, 'image/jpeg', fs.readFileSync(path.join(SAMPLE_PHOTOS_DIR, file)));
+    await db.run('INSERT INTO product_photos (product_id, photo, position, created_at) VALUES (?, ?, ?, ?)', product.id, newName, Number(number), nowIso());
+  }
+  await db.run("INSERT INTO settings (key, value) VALUES ('sample_gallery_v1', 'done')");
+}
+
 
 // The Christmas tile's photo changed to a gift box with a red bow: done once (the settings row remembers it), so the
 // sample photo fills it again. A photo the admin uploads later is never touched.
@@ -962,23 +1145,46 @@ async function deletePhoto(name) {
 // yet and has a matching file gets a copy of it under a new random name. A photo someone uploaded is never replaced.
 const SAMPLE_PHOTOS_DIR = path.join(__dirname, 'sample-photos');
 const photoSlug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// Returns true when nothing is left to fill (false when it stopped at its limit for this start).
 async function addSamplePhotos() {
-  if (!fs.existsSync(SAMPLE_PHOTOS_DIR)) return;
+  if (!fs.existsSync(SAMPLE_PHOTOS_DIR)) return true;
   const files = new Set(fs.readdirSync(SAMPLE_PHOTOS_DIR));
   const targets = [['category', 'categories', 'name'], ['promo', 'promo_cards', 'title'], ['product', 'products', 'name']];
   let left = Number(process.env.SAMPLE_PHOTOS_PER_START) || 25; // a few at a time, so a live start-up stays quick
   for (const [kind, table, nameColumn] of targets) {
-    const rows = await db.all(`SELECT id, ${nameColumn} AS name FROM ${table} WHERE photo IS NULL OR photo = ''`);
+    const retired = table === 'categories' ? ' AND merged_into IS NULL' : ''; // a merged category is never shown
+    const rows = await db.all(`SELECT id, ${nameColumn} AS name FROM ${table} WHERE (photo IS NULL OR photo = '')${retired}`);
     for (const row of rows) {
       const file = `${kind}-${photoSlug(row.name)}.jpg`;
       if (!files.has(file)) continue;
-      if (left <= 0) return;
+      if (left <= 0) return false;
       left -= 1;
       const newName = crypto.randomBytes(16).toString('hex') + '.jpg';
       await savePhotoBytes(newName, 'image/jpeg', fs.readFileSync(path.join(SAMPLE_PHOTOS_DIR, file)));
       await db.run(`UPDATE ${table} SET photo = ? WHERE id = ?`, newName, row.id);
     }
   }
+  return true;
+}
+
+// The sample photos were made smaller on 2026-11-30 (640 pixels wide instead of 720 to 960, about half the bytes).
+// sample-photos/old-photo-md5.json lists the fingerprint (md5) of every old file. A saved photo whose bytes are still
+// exactly an old file gets the new, smaller file's bytes under the SAME name (it is the same picture). A photo
+// someone uploaded never matches, so it is never touched. A few at a time; returns true when none is left.
+const OLD_PHOTO_FINGERPRINTS_FILE = path.join(SAMPLE_PHOTOS_DIR, 'old-photo-md5.json');
+async function shrinkOldSamplePhotos() {
+  if (!fs.existsSync(OLD_PHOTO_FINGERPRINTS_FILE)) return true;
+  const oldFiles = JSON.parse(fs.readFileSync(OLD_PHOTO_FINGERPRINTS_FILE, 'utf8')); // { md5: 'product-x.jpg' }
+  const saved = await db.all('SELECT name, md5(bytes) AS md5 FROM photos'); // the database works out the fingerprints
+  const toShrink = saved.filter((photo) => oldFiles[photo.md5] && fs.existsSync(path.join(SAMPLE_PHOTOS_DIR, oldFiles[photo.md5])));
+  let left = Number(process.env.SAMPLE_PHOTOS_PER_START) || 25;
+  for (const photo of toShrink) {
+    if (left <= 0) return false;
+    left -= 1;
+    const smaller = fs.readFileSync(path.join(SAMPLE_PHOTOS_DIR, oldFiles[photo.md5]));
+    await db.run('UPDATE photos SET bytes = ? WHERE name = ?', smaller, photo.name);
+  }
+  return true;
 }
 
 // Fills the database with the sample data, but only when it has no users yet (a brand-new database).
@@ -996,7 +1202,7 @@ async function fillSampleDataIfEmpty() {
   await tagSampleGifts();
   await addSampleGiftWrap();
   await addSampleSizes();
-  await addMoreSampleProducts(MORE_CATEGORIES.map(([name]) => name));
+  await addMoreSampleProducts([...SAMPLE_CATEGORIES.map((category) => category.name), ...MORE_CATEGORIES.map(([name]) => name)]);
   await db.run("UPDATE sellers SET approved_at = created_at WHERE approved_at IS NULL AND status = 'active'");
   await addSamplePhotos();
   return true;
@@ -1044,14 +1250,77 @@ async function addSampleProducts(shopIds, categoryIds) {
       await db.run(`
         INSERT INTO products (seller_id, category_id, name, description, emoji, price, stock, low_stock_level, active, deleted, created_at)
         VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?)`,
-      shopIds[shopName], categoryIds[p.category], p.name, p.description, rupees(p.price), p.stock, p.low, p.switchedOff ? 0 : 1, nowIso());
+      shopIds[shopName], categoryIds[p.category] || (await db.get('SELECT id FROM categories WHERE name = ?', p.category)).id, p.name, p.description, rupees(p.price), p.stock, p.low, p.switchedOff ? 0 : 1, nowIso());
     }
   }
 }
 
 // ---------- Getting the database ready ----------
 
-// Starts (on a laptop) and sets up the database once: tables, settings, seasons, sample data and photos.
+// The set-up's version: a fingerprint of this file and of the sample photos. When any of the set-up code, the sample
+// data or the photos change, it changes by itself, so nobody has to remember to bump a number.
+function makeSetupVersion() {
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(__filename));
+  if (fs.existsSync(SAMPLE_PHOTOS_DIR)) {
+    for (const file of fs.readdirSync(SAMPLE_PHOTOS_DIR).sort()) {
+      hash.update(file + ':' + fs.statSync(path.join(SAMPLE_PHOTOS_DIR, file)).size + ';');
+    }
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+const SETUP_VERSION = makeSetupVersion();
+
+// Which set-up version the database has finished: { setup, photos } (each null when not done, or on a new database).
+async function readSetupMarks() {
+  const table = await db.get("SELECT to_regclass('settings') IS NOT NULL AS found");
+  if (!table.found) return { setup: null, photos: null }; // no settings table yet: a brand-new database
+  const rows = await db.all("SELECT key, value FROM settings WHERE key IN ('setup_version', 'photos_version')");
+  const marks = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  return { setup: marks.setup_version || null, photos: marks.photos_version || null };
+}
+
+// Remembers that one part of the set-up is done for this version.
+async function saveSetupMark(key) {
+  await db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, SETUP_VERSION);
+}
+
+// The full set-up: tables, settings, seasons and sample data. One at a time, even when several live functions start
+// together; the one that waited checks again, so the work is done only once. Returns true for a brand-new database.
+async function runFullSetup() {
+  return db.tx(async () => {
+    await db.lock('bazaar-setup');
+    if ((await readSetupMarks()).setup === SETUP_VERSION) return false; // another start finished it meanwhile
+    await createTables();
+    await addDefaultSettings();
+    await addDefaultSeasons();
+    await tidyCatalogue(); // before the sample categories, so an older database is merged first
+    await addMoreSampleProducts(await addMoreCategories());
+    await addSamplePromoCards();
+    await addSampleShopDetails();
+    const isNew = await fillSampleDataIfEmpty();
+    await addMakerShops();
+    await useNewChristmasTilePhoto();
+    await useBoardPhotos();
+    await addSampleDetails();
+    await addSampleGalleryPhotos();
+    await saveSetupMark('setup_version');
+    return isNew;
+  });
+}
+
+// The sample photos, a few per start. Only one start works on them at a time; the others do not wait for it.
+async function fillPhotosIfFree() {
+  await db.tx(async () => {
+    const free = await db.get('SELECT pg_try_advisory_xact_lock(hashtext(?), 0) AS got', 'bazaar-photos');
+    if (!free.got) return;
+    const shrunk = await shrinkOldSamplePhotos();
+    const filled = await addSamplePhotos();
+    if (shrunk && filled) await saveSetupMark('photos_version');
+  });
+}
+
+// Starts (on a laptop) and gets the database ready once per process. A database that already has this version's
+// set-up costs one quick query (so a live function's cold start stays fast); otherwise the full set-up runs.
 // Every entry point (server.js, the Netlify function, the tests) waits for this before answering anything.
 // Returns true when the sample data was added just now (a brand-new database).
 let readyPromise = null;
@@ -1059,22 +1328,10 @@ function ready() {
   if (!readyPromise) {
     readyPromise = (async () => {
       if (IS_LOCAL) await startLocalPostgres();
-      // One set-up at a time, even when several live functions start together.
-      return db.tx(async () => {
-        await db.lock('bazaar-setup');
-        await createTables();
-        await addDefaultSettings();
-        await addDefaultSeasons();
-        await addMoreSampleProducts(await addMoreCategories());
-        await addSamplePromoCards();
-        await addSampleShopDetails();
-        const isNew = await fillSampleDataIfEmpty();
-        await addMakerShops();
-        await useNewChristmasTilePhoto();
-        await useBoardPhotos();
-        await addSamplePhotos();
-        return isNew;
-      });
+      const marks = await readSetupMarks();
+      const isNew = marks.setup === SETUP_VERSION ? false : await runFullSetup();
+      if (marks.photos !== SETUP_VERSION) await fillPhotosIfFree();
+      return isNew;
     })();
     readyPromise.catch(() => { readyPromise = null; }); // a failed start can be tried again
   }
@@ -1088,5 +1345,5 @@ function photoUrl(photo) {
 
 module.exports = {
   SCHEMA_SQL, ADDED_COLUMNS, ADMIN_PASSWORD_MIN, db, ready, close, nowIso, searchForm, fillSampleDataIfEmpty, DEMO_ACCOUNTS, DB_LABEL, IS_LOCAL,
-  photoUrl, savePhotoBytes, loadPhoto, deletePhoto,
+  photoUrl, savePhotoBytes, loadPhoto, deletePhoto, OLD_CATEGORY_SLUGS,
 };

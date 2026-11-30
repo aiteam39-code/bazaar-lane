@@ -19,12 +19,23 @@
       <p id="balance-words" class="small"></p>
       <p id="rate-line" class="small muted"></p>
     </section>
+    <section class="card" aria-labelledby="paid-title">
+      <h2 id="paid-title">When you get paid</h2>
+      <p id="schedule-line">Paid every Monday for orders delivered the week before, minus the commission.</p>
+      <p id="example-line" class="small muted"></p>
+      <p class="small"><a href="/seller/settings.html#payout-title">Check your payout details</a></p>
+    </section>
+    <section id="first-payout" class="card empty-state hidden" aria-label="No earnings yet">
+      <p><strong id="so-far"></strong> so far. Your first payout appears here after your first delivered order.</p>
+    </section>
+    <div id="history">
     <h2>Delivered orders</h2>
     <div class="table-scroll"><table class="split" id="order-table"></table></div>
     <p id="no-orders" class="muted hidden">Nothing delivered yet. Each order is booked here once it is delivered.</p>
     <h2>Payouts</h2>
     <ul id="payout-list" class="plain-list"></ul>
     <p id="no-payouts" class="muted hidden">No payouts yet.</p>
+    </div>
   </main>
 
   <script src="/vendor/react.js" defer></script>

@@ -9,18 +9,25 @@ const SORT_CHOICES = [
 ];
 const FILTER_KEYS = ['search', 'price_min', 'price_max', 'shop', 'city', 'rating', 'sort', 'giftable'];
 
-// The filters in the page address now.
+// The filters in the page address now. ?q= is read as the search too (/search?q=pickle).
 function filtersFromAddress() {
   const address = new URLSearchParams(location.search);
   const filters = {};
   for (const key of FILTER_KEYS) if (address.get(key)) filters[key] = address.get(key);
+  if (!filters.search && address.get('q')) filters.search = address.get('q');
   return filters;
+}
+
+// The sort choices: "Best match" first (and chosen) when there are search words, else A to Z.
+function sortChoices(hasSearch) {
+  return hasSearch ? [['relevance', 'Best match'], ...SORT_CHOICES] : SORT_CHOICES;
 }
 
 // Builds the filter form inside host. fixed: filters this page always keeps (like { category: 3 } or { shop: slug }),
 // shown as hidden fields so they stay in the address. Submitting the form loads the page with the new address.
 async function buildFilterForm(host, fixed = {}) {
   const filters = filtersFromAddress();
+  const hasSearch = Boolean(filters.search || fixed.search);
   const form = make('form', 'filters');
   form.method = 'get';
   form.action = location.pathname;
@@ -47,7 +54,7 @@ async function buildFilterForm(host, fixed = {}) {
   if (!('shop' in fixed)) form.append(filterField('City', choiceBox('city', filters.city, [['', 'Every city'], ...cities.map((c) => [c, c])])));
   form.append(
     filterField('Rating', choiceBox('rating', filters.rating, [['', 'Any rating'], ['4', '4 stars and up'], ['3', '3 stars and up']])),
-    filterField('Sort by', choiceBox('sort', filters.sort || 'name', SORT_CHOICES)),
+    filterField('Sort by', choiceBox('sort', filters.sort || (hasSearch ? 'relevance' : 'name'), sortChoices(hasSearch))),
   );
   const buttons = make('div', 'filter-buttons');
   const apply = make('button', 'secondary', 'Show results');

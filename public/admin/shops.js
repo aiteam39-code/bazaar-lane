@@ -72,6 +72,7 @@ function shopCard(shop) {
   card.append(make('p', 'muted', `${shop.email || 'no email'} · ${shop.phone}`));
   card.append(make('p', 'muted', `/store/${shop.slug} · signed up ${formatDateTime(shop.created_at)}`));
   if (shop.status_reason) card.append(make('p', 'reason', 'Reason: ' + shop.status_reason));
+  card.append(payoutDetailsBlock(shop.payout_details));
 
   const buttons = make('div', 'actions');
   for (const button of SHOP_BUTTONS[shop.status]) {
@@ -85,6 +86,25 @@ function shopCard(shop) {
   }
   card.append(buttons);
   return card;
+}
+
+// Where this shop's payouts go and its tax details (the bank account shows only its last 4 digits), or a note
+// that the seller has not filled them in yet.
+function payoutDetailsBlock(details) {
+  const box = make('details', 'payout-details');
+  box.append(make('summary', '', details ? 'Payout details' : 'Payout details: not filled in yet'));
+  if (!details) return box;
+  const list = make('dl', 'payout-list');
+  const rows = [
+    ['Account holder', details.name], ['UPI ID', details.upi], ['Bank account', details.account], ['IFSC', details.ifsc],
+    ['PAN', details.pan], ['GSTIN', details.gstin || 'Not given'], ['Pickup', `${details.pickup_address}, PIN ${details.pickup_pin}`],
+  ];
+  for (const [label, value] of rows) {
+    if (!value) continue;
+    list.append(make('dt', '', label), make('dd', '', value));
+  }
+  box.append(list);
+  return box;
 }
 
 // Opens a box under the shop to type the reason for Reject or Suspend. The seller will see this reason.

@@ -2,7 +2,7 @@
 // A button asks "FakePay" for a signed result, then sends that result to the server, which checks the signature.
 // Paid: the bag is emptied, the 'paid' sound plays (only when sound is on) and the order page opens. Failed: the order is cancelled and the stock goes back.
 
-const paymentId = pagePathPart(3); // /pay/fake/7 -> "7"
+const paymentId = pagePathPart(3); // /pay/fake/<32 random hex letters> -> that public id
 const payMessage = document.getElementById('message');
 
 // Shows the amount to pay and the order code (or says the payment is already finished).
@@ -18,19 +18,24 @@ async function loadPayment() {
   }
 }
 
-// A payment that is paid or failed already.
+// A payment that is paid or failed already. The server never sends the tracking link here: "See your order" shows
+// only when this browser placed the order (it remembered the link at checkout).
 function showFinished(info) {
   const paid = info.status === 'paid';
   showMessage(payMessage, paid ? 'This order is already paid.' : 'This payment did not go through, so the order was cancelled.', paid ? 'ok' : 'error');
-  showAfterLinks(info.tracking_url, !paid);
+  const remembered = rememberedOrders().find((order) => order.code === info.code);
+  showAfterLinks(remembered ? '/track/' + remembered.token : null, !paid);
 }
 
-// "See your order", and after a failure "Back to your bag" to try again.
+// "See your order" (when the link is known), and after a failure "Back to your bag" to try again.
 function showAfterLinks(trackingUrl, failed) {
   const links = document.getElementById('after-links');
-  const order = make('a', '', 'See your order');
-  order.href = trackingUrl;
-  links.replaceChildren(order);
+  links.replaceChildren();
+  if (trackingUrl) {
+    const order = make('a', '', 'See your order');
+    order.href = trackingUrl;
+    links.append(order);
+  }
   if (failed) {
     const bag = make('a', 'button accent', 'Back to your bag');
     bag.href = '/cart.html';
@@ -48,6 +53,7 @@ document.querySelectorAll('[data-outcome]').forEach((button) => {
       const answer = await api('POST', '/api/payments/verify', result);
       if (answer.status === 'paid') {
         saveCart([]);
+        forgetCheckoutDraft();
         playSound('paid'); // heard only when the shopper turned sound on
         return setTimeout(() => location.assign(answer.tracking_url), 400);
       }
@@ -62,5 +68,14 @@ document.querySelectorAll('[data-outcome]').forEach((button) => {
     }
   });
 });
+
+// After a payment went through, the checkout form's saved details are forgotten (a failed payment keeps them).
+function forgetCheckoutDraft() {
+  try {
+    localStorage.removeItem('bazaarCheckoutDraft');
+  } catch (e) {
+    // nothing saved
+  }
+}
 
 loadPayment();

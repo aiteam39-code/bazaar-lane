@@ -5,6 +5,8 @@ const express = require('express');
 const { ready, loadPhoto } = require('./db');
 const auth = require('./auth');
 const payments = require('./payments');
+const { cdnCaching, PHOTO_HEADERS } = require('./cdn-cache');
+const { KIT_FILES, FONT_FOLDER, FONT_ADDRESS } = require('./static-files');
 
 // Payments are TEST MODE only: a live Razorpay key stops the app before it starts.
 if (payments.hasLiveKey()) {
@@ -53,10 +55,14 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// Live: public answers for visitors who are not logged in may be kept a short while by Netlify's CDN (cdn-cache.js).
+app.use(cdnCaching);
+
 // One file of routes for each area. More areas are added in later sectors.
 app.use(require('./routes/auth'));
 app.use(require('./routes/sellers'));
 app.use(require('./routes/products'));
+app.use(require('./routes/gallery')); // a product's extra photos and details list
 app.use(require('./routes/storefront'));
 app.use(require('./routes/home'));
 app.use(require('./routes/checkout'));
@@ -83,20 +89,13 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // The Interaction Kit's look (kit/), and React 18 and the Instrument Sans font from node_modules. Only these files
-// are served, from this app, never from an outside website.
-const KIT_FILES = {
-  '/kit/tokens.css': 'kit/tokens.css',
-  '/kit/components/bundle.css': 'kit/components/bundle.css',
-  '/kit/components/bundle.js': 'kit/components/bundle.js',
-  '/vendor/react.js': 'node_modules/react/umd/react.production.min.js',
-  '/vendor/react-dom.js': 'node_modules/react-dom/umd/react-dom.production.min.js',
-};
+// are served (listed in static-files.js), from this app, never from an outside website.
 for (const [address, file] of Object.entries(KIT_FILES)) {
   app.get(address, (req, res) => res.sendFile(path.join(__dirname, file), { maxAge: '7d' })); // fixed versions: kept 7 days
 }
 // The font: its four weights (400, 500, 600, 700) and their font files.
-app.get(/^\/fonts\/instrument-sans\/([4-7]00\.css|files\/instrument-sans-[a-z-]+-[4-7]00-normal\.woff2?)$/, (req, res) => {
-  res.sendFile(path.join(__dirname, 'node_modules/@fontsource/instrument-sans', req.params[0]), { maxAge: '30d' });
+app.get(FONT_ADDRESS, (req, res) => {
+  res.sendFile(path.join(__dirname, FONT_FOLDER, req.params[0]), { maxAge: '30d' });
 });
 
 // Photos (kept in the database under random names made by the server). A name never changes its photo, so browsers
@@ -104,7 +103,7 @@ app.get(/^\/fonts\/instrument-sans\/([4-7]00\.css|files\/instrument-sans-[a-z-]+
 app.get(/^\/uploads\/([a-f0-9]{32}\.(?:jpg|png|webp))$/, async (req, res, next) => {
   const photo = await loadPhoto(req.params[0]);
   if (!photo) return next();
-  res.set({ 'Content-Type': photo.type, 'Cache-Control': 'public, max-age=31536000, immutable' }).send(photo.bytes);
+  res.set({ 'Content-Type': photo.type, ...PHOTO_HEADERS }).send(photo.bytes);
 });
 
 // Any other page does not exist (also an address with a broken %-code): the friendly "page not found" page, with

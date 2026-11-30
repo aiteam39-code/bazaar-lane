@@ -14,15 +14,17 @@
   <main class="shop-main">
     <div id="message" class="message" role="alert"></div>
 
-    <section id="category" class="hidden">
+    <section id="category">
       <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">›</span> <span id="crumb-name">Category</span></nav>
       <h1 id="category-name">Category</h1>
       <nav id="categories" class="chips chip-strip" aria-label="Categories"></nav>
       <p id="view-links" class="view-links small"></p>
-      <div id="loading-cards" class="product-grid hidden" aria-hidden="true"></div>
-      <div id="carousel-host"></div>
-      <div id="list" class="list-layout hidden">
-        <div id="filters" class="filter-panel"></div>
+      <div id="carousel-host" class="hidden"></div>
+      <div id="list" class="list-layout">
+        <details id="filter-box" class="filter-box">
+          <summary>Filter and sort</summary>
+          <div id="filters" class="filter-panel"></div>
+        </details>
         <section aria-label="Products">
           <p id="result-count" class="muted" role="status"></p>
           <div id="products" class="product-grid"></div>

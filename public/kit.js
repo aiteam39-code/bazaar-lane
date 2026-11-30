@@ -98,9 +98,8 @@ function refuseAdd(product, inBag) {
   return Promise.reject(new Error(words));
 }
 
-// The bag in the header: the count and the total roll when they change; the button is greyed out while the bag is
-// empty. The total always comes from the server (POST /api/cart), never from the browser's own maths.
-let bagTotalAsk = 0;
+// The bag in the header: the item count rolls when it changes; the button is greyed out while the bag is empty.
+// The header shows only the count (never a total with shipping): the bag page shows every price, worked out by the server.
 function drawBagCount() {
   const count = cartCount();
   document.querySelectorAll('[data-bag-count]').forEach((element) => {
@@ -109,27 +108,6 @@ function drawBagCount() {
   document.querySelectorAll('[data-bag-link]').forEach((link) => {
     link.classList.toggle('is-empty', count === 0);
     link.setAttribute('aria-label', count === 0 ? 'Bag, empty' : `Bag, ${count} item${count === 1 ? '' : 's'}`);
-  });
-  drawBagTotal(count);
-}
-
-// The bag's total in the header, priced by the server; an older answer that arrives late is ignored.
-async function drawBagTotal(count) {
-  const totals = document.querySelectorAll('[data-bag-total]');
-  if (totals.length === 0) return;
-  const ask = ++bagTotalAsk;
-  let paise = 0;
-  if (count > 0) {
-    try {
-      paise = (await api('POST', '/api/cart', { items: readCart() })).grand_total;
-    } catch (e) {
-      paise = 0;
-    }
-  }
-  if (ask !== bagTotalAsk) return; // a newer change is on its way
-  totals.forEach((element) => {
-    element.classList.toggle('hidden', count === 0);
-    mountKit(element, IK.RollingNumber, { value: paise / 100, format: (n) => formatMoney(Math.round(n * 100)), animateOnMount: false });
   });
 }
 
@@ -198,7 +176,21 @@ function productCard(product) {
     onWishlistChange: (saved) => setWishlisted(product.id, saved),
     onAdd: () => addToBag(product),
   });
+  giveSizeHints(box, 320, 400);
   return box;
+}
+
+// Once the kit has drawn a card, gives its pictures their size (so nothing jumps while they load) and lets the browser
+// load them only when they come near the screen. The CSS still decides the size on the page.
+function giveSizeHints(box, width, height) {
+  const apply = () => box.querySelectorAll('img').forEach((image) => {
+    if (!image.getAttribute('width')) { image.width = width; image.height = height; }
+    image.loading = 'lazy';
+    image.decoding = 'async';
+  });
+  const watcher = new MutationObserver(apply);
+  watcher.observe(box, { childList: true, subtree: true });
+  setTimeout(() => watcher.disconnect(), 5000); // the kit draws a card at once; stop watching after that
 }
 
 // SkeletonCards while products load: exactly as many as the page will show.
@@ -213,13 +205,11 @@ function showSkeletons(grid, count) {
 
 // ---------- Stars (inline SVG in the kit's colours, with the number written beside them) ----------
 
-// "4.6 out of 5 (12 reviews)" with 5 stars, or "No reviews yet".
+// "4.6 out of 5 (12 reviews)" with 5 stars. With no reviews yet it gives nothing at all (an empty fragment, so
+// append and replaceChildren still work): a row of "No reviews yet" everywhere only looks empty.
 function ratingLine(rating, count, small) {
+  if (!count) return document.createDocumentFragment();
   const line = make('p', small ? 'rating-line small' : 'rating-line');
-  if (!count) {
-    line.append(make('span', 'muted', 'No reviews yet'));
-    return line;
-  }
   line.append(starRow(rating), make('span', '', `${Number(rating).toFixed(1)} out of 5 (${count} review${count === 1 ? '' : 's'})`));
   return line;
 }
@@ -248,9 +238,10 @@ function starRow(rating) {
 // ---------- The customer header and footer ----------
 
 // The header of every customer page (it stays on top while scrolling): the name and the delivery line (the real
-// range from the open shops' dispatch days, and the customer's own city or PIN code, saved in this browser), a big
-// search box whose example word changes every 3 seconds, Log in, and the bag with its rolling count and total (greyed out when empty). Under them:
-// the Categories menu, "Sell on Bazaar Lane" and My orders.
+// range from the open shops' dispatch days, from the server), a big search box with suggestions while typing, whose
+// example word changes every 3 seconds, and the bag with its rolling item count (greyed out when empty). Beside them:
+// the Categories menu, "Sell on Bazaar Lane", My orders and Menu. On a phone only Menu stays beside the name (the
+// categories and My orders are inside Menu), so the sticky header is two short rows.
 function buildCustomerHeader(host) {
   const bar = make('div', 'bar shop-bar');
   const brand = make('a', 'brand', siteName());
@@ -270,24 +261,23 @@ function buildCustomerHeader(host) {
   box.name = 'search';
   box.type = 'search';
   box.maxLength = 60;
+  box.autocomplete = 'off';
   box.placeholder = 'Search pickles, pots, stoles';
-  box.value = new URLSearchParams(location.search).get('search') || '';
+  const query = new URLSearchParams(location.search);
+  box.value = query.get('search') || query.get('q') || '';
   const go = make('button', 'secondary', 'Search');
   go.type = 'submit';
   search.append(label, box, go);
+  attachSuggestions(search, box);
 
   const right = make('div', 'header-right');
-  const login = make('a', 'login-link', 'Log in');
-  login.href = '/login.html';
   const bag = make('a', 'bag-link');
   bag.href = '/cart.html';
   bag.dataset.bagLink = '';
   const count = make('span', 'bag-count');
   count.dataset.bagCount = '';
-  const total = make('span', 'bag-total hidden');
-  total.dataset.bagTotal = '';
-  bag.append(kitIcon('bag'), make('span', 'bag-word', 'Bag'), count, total);
-  right.append(login, bag);
+  bag.append(kitIcon('bag'), make('span', 'bag-word', 'Bag'), count);
+  right.append(bag);
 
   const nav = make('nav', 'header-links');
   nav.setAttribute('aria-label', 'Shop');
@@ -297,21 +287,20 @@ function buildCustomerHeader(host) {
   menu.append(summary, list);
   const sell = make('a', 'sell-link', 'Sell on ' + siteName());
   sell.href = '/sell';
-  const orders = make('a', '', 'My orders');
+  const orders = make('a', 'orders-link', 'My orders');
   orders.href = '/orders.html';
   nav.append(menu, sell, orders, sideMenuButton());
 
-  bar.append(brandBox, search, right, nav);
+  bar.append(brandBox, search, nav, right);
   host.replaceChildren(bar);
-  fillCategoryMenu(list);
   drawBagCount();
-  fillHeaderFacts(host, box);
+  fillHeaderFacts(host, box, list);
   compactOnScroll(host);
 }
 
-// On a phone the header shrinks to the name, bag and search once the customer has scrolled down (CSS decides the
-// width), so the sticky header never covers much of the page. The space it gives up is kept below it as a margin, so
-// the page itself never jumps.
+// On a phone the header drops its delivery line once the customer has scrolled down (CSS decides the width), so the
+// sticky header never covers much of the page. The space it gives up is kept below it as a margin, so the page itself
+// never jumps.
 function compactOnScroll(host) {
   let compact = false;
   const update = () => {
@@ -326,24 +315,45 @@ function compactOnScroll(host) {
   update();
 }
 
-// "Delivery in 4 to 8 days" (the real range from the open shops' dispatch days).
+// "Delivery in 4 to 8 days": the real range from the server. Until it is known the line stays empty (it keeps its
+// height), so there is never a "few days" that changes a moment later.
 function deliveryLine() {
   const line = make('p', 'delivery-line');
-  line.append(make('strong', 'delivery-days', 'Delivery in a few days'));
+  const days = make('strong', 'delivery-days', '');
+  const saved = savedHeaderFacts();
+  if (saved) days.textContent = deliveryWords(saved.delivery);
+  line.append(days);
   return line;
 }
 
-// Fills the real delivery days and the search box's example words.
-async function fillHeaderFacts(host, box) {
+// The delivery line's words ('' when no shop sells anything right now).
+function deliveryWords(delivery) {
+  return delivery ? `Delivery in ${delivery.from_days} to ${delivery.to_days} days` : '';
+}
+
+// Fills the delivery line, the search box's example words and the Categories menu from the ONE header call.
+async function fillHeaderFacts(host, box, list) {
   let facts = null;
   try {
-    facts = await api('GET', '/api/header');
+    facts = await headerFacts();
   } catch (e) {
+    list.replaceChildren(make('li', 'muted', 'Categories could not load. Reload the page to try again.'));
     return;
   }
-  const days = host.querySelector('.delivery-days');
-  if (facts.delivery) days.textContent = `Delivery in ${facts.delivery.from_days} to ${facts.delivery.to_days} days`;
+  host.querySelector('.delivery-days').textContent = deliveryWords(facts.delivery);
   rotateSearchWords(box, facts.search_words || []);
+  list.replaceChildren(...categoryLinks(facts.categories || [], true));
+}
+
+// One list item with a link for each category (with its count when asked).
+function categoryLinks(categories, withCount) {
+  return categories.map((category) => {
+    const item = make('li');
+    const link = make('a', '', withCount ? `${category.name} (${category.product_count})` : category.name);
+    link.href = '/category/' + category.slug;
+    item.append(link);
+    return item;
+  });
 }
 
 // The search box's example word ('Search "pickle"') changes every 3 seconds (the owner's rule in CLAUDE.md). Only the
@@ -355,7 +365,7 @@ function rotateSearchWords(box, words) {
   let index = 0;
   box.placeholder = `Search "${words[0]}"`;
   const still = window.matchMedia('(prefers-reduced-motion: reduce)');
-  if (words.length < 2 || still.matches) return;
+  if (words.length < 2 || still.matches || document.activeElement === box) return;
   const timer = setInterval(() => {
     if (document.hidden || still.matches) return;
     index = (index + 1) % words.length;
@@ -364,36 +374,193 @@ function rotateSearchWords(box, words) {
   box.addEventListener('focus', () => clearInterval(timer), { once: true });
 }
 
-// The Categories menu: every category with its clean address.
-async function fillCategoryMenu(list) {
-  try {
-    const data = await api('GET', '/api/categories');
-    list.replaceChildren(...data.categories.map((category) => {
-      const item = make('li');
-      const link = make('a', '', `${category.name} (${category.product_count})`);
-      link.href = '/category/' + category.slug;
-      item.append(link);
-      return item;
-    }));
-  } catch (e) {
-    list.replaceChildren(make('li', 'muted', 'Categories could not load. Reload the page to try again.'));
-  }
+// ---------- Search suggestions while typing (a combobox with a listbox, up to 5) ----------
+
+const SUGGEST_WAIT_MS = 150;  // waits until the typing pauses for 150 ms
+const MOST_SUGGESTIONS = 5;
+const SUGGESTION_KINDS = { product: 'Product', category: 'Category', shop: 'Shop' };
+
+// Gives the header search a list of up to 5 suggestions from GET /api/search/suggest?q=... Arrow keys move through
+// them, Enter opens the chosen one (or searches for the words), Escape closes the list. Names go in as text only.
+function attachSuggestions(form, box) {
+  const list = make('ul', 'suggest-list hidden');
+  list.id = 'header-search-suggestions';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Suggestions');
+  form.append(list);
+  box.setAttribute('role', 'combobox');
+  box.setAttribute('aria-autocomplete', 'list');
+  box.setAttribute('aria-controls', list.id);
+  box.setAttribute('aria-expanded', 'false');
+  const state = { items: [], active: -1, timer: 0, ask: 0 };
+
+  const close = () => {
+    list.classList.add('hidden');
+    list.replaceChildren();
+    state.items = [];
+    state.active = -1;
+    box.setAttribute('aria-expanded', 'false');
+    box.removeAttribute('aria-activedescendant');
+  };
+  const choose = (index) => {
+    list.querySelectorAll('[role=option]').forEach((option, i) => option.setAttribute('aria-selected', String(i === index)));
+    state.active = index;
+    if (index < 0) box.removeAttribute('aria-activedescendant');
+    else box.setAttribute('aria-activedescendant', `${list.id}-${index}`);
+  };
+  const show = (items) => {
+    state.items = items;
+    state.active = -1;
+    if (items.length === 0) return close();
+    list.replaceChildren(...items.map((item, index) => suggestionOption(item, `${list.id}-${index}`)));
+    list.classList.remove('hidden');
+    box.setAttribute('aria-expanded', 'true');
+  };
+  const ask = async () => {
+    const words = box.value.trim();
+    if (words.length < 2) return close();
+    const askNumber = ++state.ask;
+    let items = [];
+    try {
+      const answer = await api('GET', '/api/search/suggest?q=' + encodeURIComponent(words));
+      items = (answer.suggestions || []).filter((item) => safeAddress(item.url)).slice(0, MOST_SUGGESTIONS);
+    } catch (e) {
+      items = []; // no suggestions: the search button still works
+    }
+    if (askNumber === state.ask && document.activeElement === box) show(items);
+  };
+
+  box.addEventListener('input', () => {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(ask, SUGGEST_WAIT_MS);
+  });
+  box.addEventListener('keydown', (event) => {
+    const open = state.items.length > 0;
+    if (event.key === 'ArrowDown' && open) {
+      event.preventDefault();
+      choose((state.active + 1) % state.items.length);
+    } else if (event.key === 'ArrowUp' && open) {
+      event.preventDefault();
+      choose(state.active <= 0 ? state.items.length - 1 : state.active - 1);
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault();
+      close();
+    } else if (event.key === 'Enter' && open && state.active >= 0) {
+      event.preventDefault();
+      location.href = state.items[state.active].url;
+    }
+  });
+  box.addEventListener('blur', () => setTimeout(close, 150)); // a click on a suggestion lands first
+  list.addEventListener('mousedown', (event) => event.preventDefault()); // keeps the focus in the box
+  list.addEventListener('click', (event) => {
+    const option = event.target.closest('[role=option]');
+    if (option) location.href = state.items[Number(option.dataset.index)].url;
+  });
 }
 
-// The footer of every customer page: the help and policy pages, Sell on Bazaar Lane and the staff log in.
+// One suggestion: a small picture (decoration: the words say what it is), the name, and what kind of thing it is.
+function suggestionOption(item, id) {
+  const option = make('li', 'suggest-option');
+  option.id = id;
+  option.dataset.index = id.split('-').pop();
+  option.setAttribute('role', 'option');
+  option.setAttribute('aria-selected', 'false');
+  if (item.photo_url && safeAddress(item.photo_url)) {
+    const image = make('img', 'suggest-photo');
+    image.src = item.photo_url;
+    image.alt = '';
+    image.width = 32;
+    image.height = 32;
+    option.append(image);
+  }
+  option.append(make('span', 'suggest-label', item.label));
+  if (SUGGESTION_KINDS[item.type]) option.append(make('span', 'suggest-kind', SUGGESTION_KINDS[item.type]));
+  return option;
+}
+
+// True only for an address on this site ("/product/1-pickle"), never another website ("//x" or "https:").
+function safeAddress(url) {
+  return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
+}
+
+// ---------- The footer and the side menu ----------
+
+// Every help and policy page (the side menu lists them all; the footer sorts them into columns).
 const FOOTER_LINKS = [
   ['About', '/about'], ['How it works', '/how-it-works'], ['Sell with us', '/sell'], ['FAQ', '/faq'], ['Contact', '/contact'],
   ['Terms', '/terms'], ['Privacy', '/privacy'], ['Refunds and returns', '/refunds'], ['Shipping', '/shipping'],
   ['Seller guidelines', '/seller-guidelines'], ['Find my orders', '/find-my-orders.html'], ['Seller or admin log in', '/login.html'],
 ];
-// The footer: one quiet line. Every help and policy link lives in the side menu (sideMenuButton).
+const SUPPORT_EMAIL = 'support@bazaarlane.test'; // the demo's support address
+const FOOTER_SHOP_CATEGORIES = 5;                 // the biggest categories in the footer's Shop column
+
+// The footer of every customer page: four columns (Shop, Sell, Help, Company), then the support email and the year.
 function buildCustomerFooter(host) {
-  const line = make('p', 'footer-line', `${siteName()} · handmade by independent makers`);
-  host.replaceChildren(line);
+  const columns = make('div', 'footer-columns');
+  const shop = footerColumn('Shop', [['My orders', '/orders.html']]);
+  columns.append(
+    shop,
+    footerColumn('Sell', [['Sell on ' + siteName(), '/sell'], ['Seller guidelines', '/seller-guidelines'], ['Seller log in', '/login.html']]),
+    footerColumn('Help', [['FAQ', '/faq'], ['Shipping', '/shipping'], ['Refunds and returns', '/refunds'], ['Find my orders', '/find-my-orders.html'], ['Contact', '/contact']]),
+    footerColumn('Company', [['About', '/about'], ['How it works', '/how-it-works'], ['Terms', '/terms'], ['Privacy', '/privacy']]),
+  );
+  const contact = make('p', 'footer-contact');
+  const mail = make('a', '', SUPPORT_EMAIL);
+  mail.href = 'mailto:' + SUPPORT_EMAIL;
+  contact.append('Write to us: ', mail);
+  const line = make('p', 'footer-line', `\u00A9 2026 ${siteName()} · handmade by independent makers`);
+  host.replaceChildren(columns, contact, line);
+  fillFooterShop(shop.querySelector('ul'));
 }
 
-// "Menu": a button in the header that slides in a side panel with every help and policy link, the newsletter, and the
-// Light/Dark and sound switches. Escape, the close button or a click outside closes it; focus goes back to the button.
+// One footer column: a heading and its links.
+function footerColumn(title, links) {
+  const column = make('nav', 'footer-column');
+  column.setAttribute('aria-label', title);
+  const list = make('ul');
+  for (const [text, address] of links) {
+    const item = make('li');
+    const link = make('a', '', text);
+    link.href = address;
+    item.append(link);
+    list.append(item);
+  }
+  column.append(make('p', 'footer-title', title), list);
+  return column;
+}
+
+// The Shop column: the biggest categories and, while it is open, the Christmas shop (before My orders).
+async function fillFooterShop(list) {
+  let categories = [];
+  try {
+    categories = (await headerFacts()).categories || [];
+  } catch (e) {
+    return; // the column keeps My orders
+  }
+  const christmas = christmasShopAddress(categories);
+  const biggest = categories.filter((category) => !christmas || category.slug !== 'christmas') // shown once, as the Christmas shop
+    .sort((a, b) => b.product_count - a.product_count).slice(0, FOOTER_SHOP_CATEGORIES);
+  const items = categoryLinks(biggest, false);
+  if (christmas) {
+    const item = make('li');
+    const link = make('a', '', 'Christmas shop');
+    link.href = christmas;
+    item.append(link);
+    items.unshift(item);
+  }
+  list.prepend(...items);
+}
+
+// Where the Christmas shop is while it is open: the season's collection page in December, else the Christmas
+// category when it has products; '' when neither.
+function christmasShopAddress(categories) {
+  if (document.documentElement.dataset.season === 'christmas') return '/christmas';
+  return categories.some((category) => category.slug === 'christmas') ? '/category/christmas' : '';
+}
+
+// "Menu": a button in the header that slides in a side panel with the categories, My orders, every help and policy
+// link, the newsletter, and the Light/Dark, sound and (in a snowy season) snow switches. Escape, the close button or a
+// click outside closes it; focus goes back to the button.
 function sideMenuButton() {
   const button = make('button', 'menu-button', 'Menu');
   button.type = 'button';
@@ -403,6 +570,7 @@ function sideMenuButton() {
   return button;
 }
 
+// Opens the side menu (see sideMenuButton).
 function openSideMenu(button) {
   const shade = make('div', 'side-shade');
   const panel = make('aside', 'side-menu');
@@ -411,6 +579,16 @@ function openSideMenu(button) {
   panel.setAttribute('aria-label', 'Menu');
   const close = make('button', 'side-close', 'Close');
   close.type = 'button';
+  const shopList = make('ul', 'side-links');
+  for (const [text, address] of [['My orders', '/orders.html'], ['Sell on ' + siteName(), '/sell']]) {
+    const item = make('li');
+    const link = make('a', '', text);
+    link.href = address;
+    item.append(link);
+    shopList.append(item);
+  }
+  const categoryList = make('ul', 'side-links');
+  headerFacts().then((facts) => categoryList.replaceChildren(...categoryLinks(facts.categories || [], false))).catch(() => {});
   const list = make('ul', 'side-links');
   for (const [text, address] of FOOTER_LINKS) {
     const item = make('li');
@@ -419,8 +597,9 @@ function openSideMenu(button) {
     item.append(link);
     list.append(item);
   }
-  panel.append(close, make('p', 'side-title', 'Help and information'), list);
-  if (typeof buildFooterExtras === 'function') buildFooterExtras(panel); // the newsletter, theme and sound
+  panel.append(close, make('p', 'side-title', 'Shop'), shopList, make('p', 'side-title', 'Categories'), categoryList,
+    make('p', 'side-title', 'Help and information'), list);
+  buildFooterExtras(panel); // the newsletter, theme, sound and snow
   const shut = () => {
     shade.remove();
     panel.remove();
@@ -499,9 +678,45 @@ function setNavBadge(address, count, words) {
   badge.setAttribute('aria-label', `${count} ${words}`);
 }
 
+const STAFF_SEASON_KEY = 'bazaarStaffSeason'; // the last season this browser saw, so the next staff page paints right away
+
+// Staff pages wear the same colours as the storefront: while a season is on, its stylesheet (its colour tokens) is
+// loaded too, but never its script (no snow or decorations here). The customer pages get this from the server.
+function dressStaffPageLikeStore() {
+  document.documentElement.dataset.staff = 'yes';
+  let remembered = null;
+  try { remembered = localStorage.getItem(STAFF_SEASON_KEY); } catch (e) { /* no storage: the server's answer decides */ }
+  useStaffSeason(remembered);
+  fetch('/api/season').then((answer) => answer.json()).then((data) => {
+    useStaffSeason(data.season);
+    try { localStorage.setItem(STAFF_SEASON_KEY, data.season || ''); } catch (e) { /* not needed to work */ }
+  }).catch(() => {});
+}
+
+// Puts one season's look on this staff page (or none). Only plain season keys like "winter" are used.
+function useStaffSeason(key) {
+  const html = document.documentElement;
+  const wanted = typeof key === 'string' && /^[a-z]+$/.test(key) ? key : '';
+  if ((html.dataset.season || '') === wanted) return;
+  document.querySelectorAll('link[data-staff-season]').forEach((link) => link.remove());
+  if (!wanted) {
+    delete html.dataset.season;
+    return;
+  }
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = `/seasons/${wanted}.css`;
+  link.dataset.staffSeason = '';
+  document.head.append(link);
+  html.dataset.season = wanted;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-staff-header]').forEach(buildStaffHeader);
-  if (document.querySelector('[data-staff-header]')) setUpLogoutButtons(); // the header's Log out was made after common.js looked
+  if (document.querySelector('[data-staff-header]')) {
+    setUpLogoutButtons(); // the header's Log out was made after common.js looked
+    dressStaffPageLikeStore();
+  }
 }, { once: true });
 
 // ---------- The footer extras: the newsletter, the Light/Dark switch and the sound switch ----------
@@ -509,11 +724,39 @@ document.addEventListener('DOMContentLoaded', () => {
 const THEME_KEY = 'bazaarTheme';  // 'lane' (Light), 'night' (Dark) or empty (follow the device until the person chooses)
 const SOUND_KEY = 'bazaarSound';  // 'on' or empty (off: the kit's sound is off by default)
 
-// Adds the newsletter form, the Light/Dark switch and the sound switch under the footer links.
+// Adds the newsletter form, the Light/Dark switch, the sound switch and (while a snowy season is on) the snow switch.
 function buildFooterExtras(host) {
   const extras = make('div', 'footer-extras');
   extras.append(newsletterForm(), themeSwitch(), soundSwitch());
+  if (window.SEASON_SNOW) extras.append(snowSwitch(window.SEASON_SNOW));
   host.append(extras);
+}
+
+// "Show snow" (aria-pressed says on or off): only while a season with snow is on. The season's script gives
+// window.SEASON_SNOW = { isOn(), set(on), blocked() }. With reduced motion the switch is off and says why.
+function snowSwitch(snow) {
+  const wrap = make('div', 'footer-switch snow-switch-row');
+  const button = make('button', 'secondary snow-switch', 'Show snow');
+  button.type = 'button';
+  const note = make('p', 'small muted', 'Snow stays off because your device asks for less motion.');
+  note.id = 'snow-switch-note';
+  const draw = () => {
+    const on = snow.isOn();
+    button.replaceChildren(make('span', '', 'Show snow'));
+    if (on) button.prepend(kitIcon('check'));
+    button.setAttribute('aria-pressed', String(on));
+    button.disabled = snow.blocked();
+    note.hidden = !snow.blocked();
+    if (snow.blocked()) button.setAttribute('aria-describedby', note.id);
+    else button.removeAttribute('aria-describedby');
+  };
+  button.addEventListener('click', () => {
+    snow.set(!snow.isOn());
+    draw();
+  });
+  draw();
+  wrap.append(button, note);
+  return wrap;
 }
 
 // The newsletter: an email and a consent box; the server saves it and emails a link to stop.

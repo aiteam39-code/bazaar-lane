@@ -29,8 +29,18 @@ function shopCard(shop) {
   top.append(make('h2', '', shop.shop_name), balance);
   card.append(top);
   card.append(make('p', 'small muted', shop.balance > 0 ? 'The platform owes this shop.' : shop.balance < 0 ? `This shop owes ${formatMoney(-shop.balance)} in commission.` : 'Nothing owed either way.'));
+  card.append(make('p', 'small', payToLine(shop.payout_details)));
   if (shop.balance > 0) card.append(payoutForm(shop));
   return card;
+}
+
+// Where to send the money, in one line (the bank account shows only its last 4 digits).
+function payToLine(details) {
+  if (!details) return 'Pay to: the seller has not filled in payout details yet.';
+  const ways = [];
+  if (details.upi) ways.push('UPI ' + details.upi);
+  if (details.account) ways.push(`bank account ${details.account}, IFSC ${details.ifsc}`);
+  return `Pay to: ${details.name} · ${ways.join(' or ')} · PAN ${details.pan}${details.gstin ? ' · GSTIN ' + details.gstin : ''}`;
 }
 
 // The Record payout form for one shop (amount, reference, ConfirmButton).

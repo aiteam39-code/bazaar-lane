@@ -17,6 +17,11 @@
     <nav id="tabs" class="tabs" aria-label="Order tabs"></nav>
     <div id="order-list"></div>
     <p id="no-orders" class="muted hidden">Nothing here right now.</p>
+    <section id="waiting-state" class="card empty-state hidden" aria-labelledby="waiting-title">
+      <h2 id="waiting-title">No orders yet</h2>
+      <p>Orders show up here once the admin approves your shop and customers start buying. While you wait, get your shop ready.</p>
+      <p class="button-row"><a class="button secondary" href="/seller/products.html">Add products</a> <a class="button secondary" href="/seller/settings.html">Fill in shop settings</a></p>
+    </section>
   </main>
 
   <script src="/vendor/react.js" defer></script>
