@@ -58,6 +58,7 @@ router.post('/api/checkout', async (req, res) => {
   }
   const lines = await readCartLines(body.items, false);
   const gifts = await readGifts(body.gifts);
+  customer.userId = req.user && req.user.role === 'customer' ? req.user.id : null; // a logged-in customer keeps it in their account
   const order = await placeOrder(customer, paymentMethod, lines, gifts);
   if (paymentMethod === 'cod') {
     await sendOrderEmails(order.id);
@@ -306,10 +307,10 @@ async function placeOrder(customer, paymentMethod, lines, gifts) {
     const now = nowIso();
     const orderId = Number((await db.run(`
       INSERT INTO customer_orders (code, tracking_token, customer_name, phone, email, address, payment_method,
-                                   items_total, shipping_total, gift_wrap_total, grand_total, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   items_total, shipping_total, gift_wrap_total, grand_total, created_at, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     'new-' + token, token, customer.name, customer.phone, customer.email, customer.address, paymentMethod,
-    priced.items_total, priced.shipping_total, priced.gift_wrap_total, priced.grand_total, now)).lastInsertRowid);
+    priced.items_total, priced.shipping_total, priced.gift_wrap_total, priced.grand_total, now, customer.userId || null)).lastInsertRowid);
     const code = 'BZ-' + (1000 + orderId); // the first order is BZ-1001
     await db.run('UPDATE customer_orders SET code = ? WHERE id = ?', code, orderId);
 

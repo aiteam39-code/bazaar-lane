@@ -107,7 +107,7 @@ router.get('/sitemap.xml', async (req, res) => {
 
 // /robots.txt: everything may be read except the staff pages, the private tracking links and the payment pages.
 router.get('/robots.txt', (req, res) => {
-  res.type('text/plain').send(['User-agent: *', 'Disallow: /admin', 'Disallow: /seller', 'Disallow: /track', 'Disallow: /pay',
+  res.type('text/plain').send(['User-agent: *', 'Disallow: /admin', 'Disallow: /seller', 'Disallow: /track', 'Disallow: /pay', 'Disallow: /account',
     'Disallow: /api', `Sitemap: ${siteUrl(req)}/sitemap.xml`, ''].join('\n'));
 });
 
