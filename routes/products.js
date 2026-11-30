@@ -6,6 +6,7 @@ const { db, nowIso, photoUrl } = require('../db');
 const { readPhotoBody, savePhoto, removeOldPhoto } = require('../photos');
 const auth = require('../auth');
 const { paiseFromRupeesText } = require('../money');
+const { recordStockChange, stockHistory } = require('../stockLog');
 
 const router = express.Router();
 const { HttpError } = auth;
@@ -16,7 +17,7 @@ const MAX_STOCK_CHANGE = 100000; // the most one + or - can add or take away
 
 // The product fields the seller and the admin see.
 const PRODUCT_FIELDS = `
-  products.id, products.seller_id, products.name, products.description, products.photo, products.price, products.giftable, products.size_label,
+  products.id, products.seller_id, products.name, products.description, products.photo, products.price, products.giftable, products.handmade, products.size_label,
   products.stock, products.low_stock_level, products.active, products.hidden, products.hidden_reason,
   products.category_id, categories.name AS category_name`;
 
@@ -48,11 +49,8 @@ router.post('/api/seller/products', auth.requireSeller(...CAN_CHANGE_PRODUCTS), 
   const body = req.body || {};
   const form = await readProductForm(body);
   const stock = auth.readWholeNumber(body.stock, 'Stock', 0, MAX_STOCK);
-  const result = await db.run(`
-    INSERT INTO products (seller_id, category_id, name, description, price, giftable, size_label, stock, low_stock_level, active, deleted, hidden, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?)`,
-    req.shop.id, form.categoryId, form.name, form.description, form.price, form.giftable, form.sizeLabel, stock, form.lowStockLevel, nowIso());
-  res.status(201).json({ ok: true, id: result.lastInsertRowid, message: `${form.name} was added.` });
+  const id = await db.tx(() => addProduct(req.shop.id, form, stock, 'product_added'));
+  res.status(201).json({ ok: true, id, message: `${form.name} was added.` });
 });
 
 // Edit a product: name, category, price, description and low-stock level. Stock only changes with + and -.
@@ -60,20 +58,31 @@ router.put('/api/seller/products/:id', auth.requireSeller(...CAN_CHANGE_PRODUCTS
   const product = await findOwnProduct(req, req.params.id);
   const form = await readProductForm(req.body || {});
   await db.run(`
-    UPDATE products SET name = ?, category_id = ?, price = ?, description = ?, giftable = ?, size_label = ?, low_stock_level = ?
+    UPDATE products SET name = ?, category_id = ?, price = ?, description = ?, giftable = ?, handmade = ?, size_label = ?, low_stock_level = ?
     WHERE id = ? AND seller_id = ?`,
-    form.name, form.categoryId, form.price, form.description, form.giftable, form.sizeLabel, form.lowStockLevel, product.id, req.shop.id);
+    form.name, form.categoryId, form.price, form.description, form.giftable, form.handmade, form.sizeLabel, form.lowStockLevel, product.id, req.shop.id);
   res.json({ ok: true, message: `${form.name} was saved.` });
+});
+
+// One product's stock history (newest first, at most 100 lines): every + and -, orders placed, cancelled or rejected,
+// and returns. Only the seller's OWN product (another shop's gets 403). Lines start from when the history was switched on.
+router.get('/api/seller/products/:id/stock-history', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
+  const product = await findOwnProduct(req, req.params.id);
+  res.json({ product: { id: product.id, name: product.name, stock: product.stock }, changes: await stockHistory(product.id) });
 });
 
 // Stock +: adds the amount (1 to 1,00,000). The stock can be at most 10,00,000.
 router.post('/api/seller/products/:id/stock/add', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const amount = auth.readWholeNumber((req.body || {}).amount, 'Amount', 1, MAX_STOCK_CHANGE);
-  const row = await db.get(`
-    UPDATE products SET stock = stock + ?
-    WHERE id = ? AND seller_id = ? AND stock + ? <= ?
-    RETURNING stock`, amount, product.id, req.shop.id, amount, MAX_STOCK);
+  const row = await db.tx(async () => {
+    const changed = await db.get(`
+      UPDATE products SET stock = stock + ?
+      WHERE id = ? AND seller_id = ? AND stock + ? <= ?
+      RETURNING stock`, amount, product.id, req.shop.id, amount, MAX_STOCK);
+    if (changed) await recordStockChange(product.id, amount, 'seller_added', { byRole: 'seller' });
+    return changed;
+  });
   if (!row) {
     const now = (await db.get('SELECT stock FROM products WHERE id = ?', product.id)).stock;
     const most = MAX_STOCK.toLocaleString('en-IN');
@@ -87,10 +96,14 @@ router.post('/api/seller/products/:id/stock/add', auth.requireSeller(...CAN_CHAN
 router.post('/api/seller/products/:id/stock/remove', auth.requireSeller(...CAN_CHANGE_PRODUCTS), async (req, res) => {
   const product = await findOwnProduct(req, req.params.id);
   const amount = auth.readWholeNumber((req.body || {}).amount, 'Amount', 1, MAX_STOCK_CHANGE);
-  const row = await db.get(`
-    UPDATE products SET stock = stock - ?
-    WHERE id = ? AND seller_id = ? AND stock >= ?
-    RETURNING stock`, amount, product.id, req.shop.id, amount);
+  const row = await db.tx(async () => {
+    const changed = await db.get(`
+      UPDATE products SET stock = stock - ?
+      WHERE id = ? AND seller_id = ? AND stock >= ?
+      RETURNING stock`, amount, product.id, req.shop.id, amount);
+    if (changed) await recordStockChange(product.id, -amount, 'seller_removed', { byRole: 'seller' });
+    return changed;
+  });
   if (!row) {
     const { stock } = await db.get('SELECT stock FROM products WHERE id = ?', product.id);
     throw new HttpError(400, `Only ${stock} of ${product.name} in stock, so you cannot take away ${amount}.`);
@@ -160,6 +173,7 @@ router.post('/api/admin/products/:id/hide', auth.requireRole('admin'), async (re
   if (reason.length > 200) throw new HttpError(400, 'The reason must be 200 characters or fewer.');
   const result = await db.run('UPDATE products SET hidden = 1, hidden_reason = ? WHERE id = ? AND hidden = 0', reason, product.id);
   if (result.changes !== 1) throw new HttpError(409, 'This product just changed. Please look again.');
+  await require('../audit').logAudit(req, 'product.hide', `product ${product.id} (${product.name})`, { reason });
   res.json({ ok: true, message: `${product.name} is hidden. Customers cannot see it.` });
 });
 
@@ -170,6 +184,7 @@ router.post('/api/admin/products/:id/unhide', auth.requireRole('admin'), async (
   if (!product.hidden) throw new HttpError(400, `${product.name} is not hidden.`);
   const result = await db.run('UPDATE products SET hidden = 0, hidden_reason = NULL WHERE id = ? AND hidden = 1', product.id);
   if (result.changes !== 1) throw new HttpError(409, 'This product just changed. Please look again.');
+  await require('../audit').logAudit(req, 'product.unhide', `product ${product.id} (${product.name})`);
   res.json({ ok: true, message: `${product.name} is not hidden any more.` });
 });
 
@@ -177,28 +192,62 @@ router.post('/api/admin/products/:id/unhide', auth.requireRole('admin'), async (
 
 // Checks the product form (add and edit) and returns clean values. Throws a plain message for the first problem.
 async function readProductForm(body) {
-  const name = auth.cleanText(body.name).replace(/\s+/g, ' ');
-  if (name.length < 2 || name.length > 60) throw new HttpError(400, 'Product name must be 2 to 60 characters.');
-  const categoryId = await readCategoryId(body.category_id);
-  const price = paiseFromRupeesText(body.price);
-  if (price === null || price < 1 || price > MAX_PRICE) {
-    throw new HttpError(400, 'Price must be in rupees, from 0.01 to 10,00,000, like 250 or 250.50.');
-  }
-  const description = auth.cleanText(body.description);
-  if (description.length > 500) throw new HttpError(400, 'Description must be 500 characters or fewer.');
-  const lowStockLevel = auth.readWholeNumber(body.low_stock_level, 'Low-stock level', 0, MAX_STOCK);
-  const giftable = body.giftable === true || body.giftable === 1 || body.giftable === '1' ? 1 : 0; // "Giftable" tick box
-  const sizeLabel = auth.cleanText(body.size_label).replace(/\s+/g, ' '); // "250 g", "Set of 4" (optional)
-  if (sizeLabel.length > 30) throw new HttpError(400, 'Size or weight must be 30 characters or fewer, like 250 g or Set of 4.');
-  return { name, categoryId, price, description, giftable, sizeLabel, lowStockLevel };
+  const { values, problems } = await checkProductForm(body, false);
+  if (problems.length > 0) throw new HttpError(400, problems[0]);
+  return values;
 }
 
-// The category chosen in the form. 400 if it is missing or not a real category.
-async function readCategoryId(value) {
+// Checks every field of the product form and lists EVERY problem, in the order of the form (the bulk upload shows all
+// of a row's problems at once; the single form shows the first). withStock: also check the starting stock (adding).
+async function checkProductForm(body, withStock) {
+  const problems = [];
+  const name = auth.cleanText(body.name).replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 60) problems.push('Product name must be 2 to 60 characters.');
+  const categoryId = await findCategoryId(body.category_id);
+  if (!categoryId) problems.push('Please choose a category from the list.');
+  const price = paiseFromRupeesText(body.price);
+  if (price === null || price < 1 || price > MAX_PRICE) {
+    problems.push('Price must be in rupees, from 0.01 to 10,00,000, like 250 or 250.50.');
+  }
+  const description = auth.cleanText(body.description);
+  if (description.length > 500) problems.push('Description must be 500 characters or fewer.');
+  const lowStockLevel = readNumberOrNote(body.low_stock_level, 'Low-stock level', MAX_STOCK, problems);
+  const giftable = body.giftable === true || body.giftable === 1 || body.giftable === '1' ? 1 : 0; // "Giftable" tick box
+  const handmade = body.handmade === true || body.handmade === 1 || body.handmade === '1' ? 1 : 0; // "Handmade" tick box
+  const sizeLabel = auth.cleanText(body.size_label).replace(/\s+/g, ' '); // "250 g", "Set of 4" (optional)
+  if (sizeLabel.length > 30) problems.push('Size or weight must be 30 characters or fewer, like 250 g or Set of 4.');
+  const stock = withStock ? readNumberOrNote(body.stock, 'Stock', MAX_STOCK, problems) : null;
+  return { values: { name, categoryId, price, description, giftable, handmade, sizeLabel, lowStockLevel, stock }, problems };
+}
+
+// A whole number from 0 to most (auth.readWholeNumber's rules); a problem is added to the list instead of thrown.
+function readNumberOrNote(value, label, most, problems) {
+  try {
+    return auth.readWholeNumber(value, label, 0, most);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    problems.push(error.message);
+    return null;
+  }
+}
+
+// The id of the category chosen in the form, or null when it is missing or not a real (unmerged) category.
+async function findCategoryId(value) {
   const id = auth.readId(typeof value === 'number' ? String(value) : value);
   const category = id ? await db.get('SELECT id FROM categories WHERE id = ? AND merged_into IS NULL', id) : null;
-  if (!category) throw new HttpError(400, 'Please choose a category from the list.');
-  return category.id;
+  return category ? category.id : null;
+}
+
+// Saves a new product (checked by checkProductForm) with its starting stock, and writes the starting stock into the
+// stock history. Call it inside db.tx. reason: product_added or bulk_import. Returns the new id.
+async function addProduct(shopId, form, stock, reason) {
+  const result = await db.run(`
+    INSERT INTO products (seller_id, category_id, name, description, price, giftable, handmade, size_label, stock, low_stock_level, active, deleted, hidden, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?)`,
+  shopId, form.categoryId, form.name, form.description, form.price, form.giftable, form.handmade, form.sizeLabel, stock, form.lowStockLevel, nowIso());
+  const id = Number(result.lastInsertRowid);
+  await recordStockChange(id, stock, reason, { byRole: 'seller' });
+  return id;
 }
 
 // Finds a product by the id in the address (digits only), or answers 404.
@@ -238,3 +287,7 @@ async function productCounts() {
 }
 
 module.exports = router;
+module.exports.checkProductForm = checkProductForm; // routes/bulk.js checks each CSV row with the same rules
+module.exports.addProduct = addProduct;
+module.exports.allCategories = allCategories;
+module.exports.CAN_CHANGE_PRODUCTS = CAN_CHANGE_PRODUCTS;

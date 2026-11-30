@@ -8,10 +8,12 @@ const { db, nowIso, photoUrl } = require('../db');
 const auth = require('../auth');
 const { commissionFor, shippingFor } = require('../money');
 const { firstStatusFor, logFirstStatus } = require('../orderStatus');
+const { recordStockChange } = require('../stockLog');
 const mail = require('../mail');
 const payments = require('../payments');
 const { currentSeason } = require('../seasons');
 const { phoneIsChecked, readMobileNumber } = require('./payments');
+const { saveAddressForCustomer } = require('./account');
 
 const router = express.Router();
 const { HttpError } = auth;
@@ -52,13 +54,21 @@ router.post('/api/checkout', async (req, res) => {
   if (Object.keys(fields).length > 0) {
     return res.status(400).json({ error: 'Please check the details marked below.', fields });
   }
+  // Accounts team: "Place order" sent twice with the same checkout key (a double press, a retry after a dropped
+  // connection) gets the first order back instead of a second order.
+  const checkoutKey = readCheckoutKey(body.checkout_key);
+  const first = checkoutKey ? await findOrderByKey(checkoutKey, customer.email) : null;
+  if (first) return res.status(200).json(await repeatAnswer(first));
   const paymentMethod = await readPaymentMethod(body.payment_method);
   if (paymentMethod === 'cod' && !(await phoneIsChecked(customer.phone, body.phone_token))) {
     throw new HttpError(400, 'Please check your phone with the code we send, then place the order.');
   }
   const lines = await readCartLines(body.items, false);
   const gifts = await readGifts(body.gifts);
-  const order = await placeOrder(customer, paymentMethod, lines, gifts);
+  const customerId = req.user && req.user.role === 'customer' ? req.user.id : null; // a guest stays a guest
+  const order = await placeOrder(customer, paymentMethod, lines, gifts, { checkoutKey, customerId });
+  if (order.repeat) return res.status(200).json(await repeatAnswer(order.repeat));
+  if (customerId && body.save_address !== false) await saveAddressForCustomer(customerId, customer.parts);
   if (paymentMethod === 'cod') {
     await sendOrderEmails(order.id);
     return res.status(201).json({ ok: true, code: order.code, tracking_url: '/track/' + order.token, grand_total: order.grandTotal });
@@ -111,7 +121,7 @@ function readCustomerDetails(body) {
   const pin = auth.cleanText(body.pin).replace(/\s/g, '');
   if (!/^[1-9]\d{5}$/.test(pin)) fields.pin = 'Enter your 6-digit PIN code (it does not start with 0).';
   const address = `${house}, ${street}\n${city}, ${state} ${pin}`;
-  return { customer: { name, phone, email, address }, fields };
+  return { customer: { name, phone, email, address, parts: { house, street, city, state, pin } }, fields };
 }
 
 // True for an address part of the right length that has a letter or digit and is not one character over and over
@@ -294,8 +304,15 @@ async function cartForCustomers(priced) {
 // Saves one customer order with one seller order per shop, and takes the stock off: all of it, or none of it.
 // It runs as one transaction: the stock is taken with updates that check it is still there (in product id order, so two
 // checkouts never wait for each other in a circle), and any problem undoes everything.
-async function placeOrder(customer, paymentMethod, lines, gifts) {
+// With a checkoutKey, a second checkout with the same key waits for the first, then gets { repeat: <that order> }.
+// customerId links the order to a signed-in customer's account (null for a guest).
+async function placeOrder(customer, paymentMethod, lines, gifts, { checkoutKey = null, customerId = null } = {}) {
   return db.tx(async () => {
+    if (checkoutKey) {
+      await db.lock('checkout-key:' + checkoutKey);
+      const first = await findOrderByKey(checkoutKey, customer.email);
+      if (first) return { repeat: first };
+    }
     const priced = await priceCart(lines, gifts);
     if (priced.problems.length > 0) throw new HttpError(400, priced.problems[0].message);
 
@@ -311,7 +328,8 @@ async function placeOrder(customer, paymentMethod, lines, gifts) {
     'new-' + token, token, customer.name, customer.phone, customer.email, customer.address, paymentMethod,
     priced.items_total, priced.shipping_total, priced.gift_wrap_total, priced.grand_total, now)).lastInsertRowid);
     const code = 'BZ-' + (1000 + orderId); // the first order is BZ-1001
-    await db.run('UPDATE customer_orders SET code = ? WHERE id = ?', code, orderId);
+    await db.run('UPDATE customer_orders SET code = ?, checkout_key = ?, customer_id = ? WHERE id = ?',
+      code, checkoutKey, customerId, orderId);
 
     for (const group of priced.groups) await addSellerOrder(orderId, group, paymentMethod, now);
     return { id: orderId, code, token, grandTotal: priced.grand_total };
@@ -334,6 +352,7 @@ async function addSellerOrder(orderId, group, paymentMethod, now) {
       INSERT INTO order_items (seller_order_id, product_id, name, unit_price, quantity, line_total)
       VALUES (?, ?, ?, ?, ?, ?)`,
     sellerOrderId, line.product_id, line.name, line.unit_price, line.quantity, line.line_total);
+    await recordStockChange(line.product_id, -line.quantity, 'order_placed', { sellerOrderId, byRole: 'customer' }); // stock history (vendor team)
   }
   await logFirstStatus(sellerOrderId, status);
 }
@@ -404,6 +423,42 @@ async function defaultCommissionRate() {
   const row = await db.get("SELECT value FROM settings WHERE key = 'default_commission_bps'");
   const rate = row ? Number(row.value) : NaN;
   return Number.isInteger(rate) && rate >= 0 && rate <= 10000 ? rate : 1000;
+}
+
+// ---------- The duplicate-order guard (Accounts team) ----------
+
+// The checkout page's one-time key: 32 to 64 letters a-f and digits, made at random by the page. Anything else is
+// ignored (the order is then placed without the guard, as before).
+function readCheckoutKey(value) {
+  return typeof value === 'string' && /^[a-f0-9]{32,64}$/.test(value) ? value : null;
+}
+
+// The order already placed with this key, or null. The key only counts for the same email, so nobody can read
+// another person's order by sending their key.
+async function findOrderByKey(checkoutKey, email) {
+  const order = await db.get('SELECT id, code, tracking_token, email, payment_method, grand_total FROM customer_orders WHERE checkout_key = ?', checkoutKey);
+  if (!order) return null;
+  if (order.email !== email) throw new HttpError(409, 'This checkout was already used. Reload the page and try again.');
+  return order;
+}
+
+// The same answer the first checkout gave: the code, the tracking link, the total and, for an online order still
+// waiting for payment, where to pay. repeat: true tells the page this is the first order, not a new one.
+async function repeatAnswer(order) {
+  const answer = { ok: true, repeat: true, code: order.code, tracking_url: '/track/' + order.tracking_token, grand_total: order.grand_total };
+  if (order.payment_method !== 'online') return answer;
+  const payment = await db.get(`
+    SELECT public_id, provider, provider_ref FROM payments WHERE customer_order_id = ? AND status = 'created'
+    ORDER BY id DESC LIMIT 1`, order.id);
+  if (!payment || !payment.provider_ref) return answer; // already paid or failed: the tracking page says which
+  answer.payment = {
+    id: payment.public_id, provider: payment.provider,
+    pay_url: payment.provider === 'fake' ? `/pay/fake/${payment.public_id}` : null,
+    razorpay: payment.provider === 'razorpay'
+      ? { key: process.env.RAZORPAY_KEY_ID, order_id: payment.provider_ref, amount: order.grand_total, currency: 'INR', name: order.code }
+      : null,
+  };
+  return answer;
 }
 
 module.exports = router;

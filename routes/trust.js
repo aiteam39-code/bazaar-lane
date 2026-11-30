@@ -91,8 +91,12 @@ router.get('/unsubscribe/:token', async (req, res) => {
 // /sitemap.xml: the home page, search, Sell with us, the help pages, the open shops, the categories and every product
 // that can be bought.
 router.get('/sitemap.xml', async (req, res) => {
-  const addresses = ['/', '/search', '/sell', ...HELP_PAGES.map(([address]) => address)];
+  const addresses = ['/', '/search', '/sell', '/gift-boxes', ...HELP_PAGES.map(([address]) => address)];
   for (const shop of await db.all("SELECT slug FROM sellers WHERE status = 'active' ORDER BY id")) addresses.push('/store/' + shop.slug);
+  // Discovery team: the makers page, each city with an open shop, and Find by photo.
+  addresses.push('/makers', '/find-by-photo');
+  const cities = await db.all("SELECT DISTINCT city FROM sellers WHERE status = 'active' AND city <> '' ORDER BY city");
+  for (const slug of new Set(cities.map((row) => slugify(row.city)))) addresses.push('/makers/' + slug);
   for (const category of await db.all('SELECT name FROM categories WHERE merged_into IS NULL ORDER BY id')) addresses.push('/category/' + slugify(category.name));
   const products = await db.all(`
     SELECT products.id, products.name FROM products JOIN sellers ON sellers.id = products.seller_id

@@ -4,7 +4,8 @@
 const { db, nowIso } = require('./db');
 const { HttpError } = require('./auth');
 
-// Every allowed move, exactly as in CLAUDE.md. A status only moves forward along this table: it never skips a step
+// Every allowed move, as in CLAUDE.md, plus out_for_delivery (2026-11-30): shipped -> out_for_delivery (the shop),
+// and delivered from shipped or out_for_delivery. A status only moves forward along this table: it never skips a step
 // and never goes back. "who" can be:
 //   system   - the server itself (payments, sector 4)
 //   customer - the person with the tracking link of that order
@@ -21,7 +22,9 @@ const MOVES = [
   { from: 'accepted',        to: 'cancelled', who: ['admin'], needs: ['reason'] },
   { from: 'packed',          to: 'shipped',   who: ['seller'], needs: ['courier', 'tracking_number'] },
   { from: 'packed',          to: 'cancelled', who: ['admin'], needs: ['reason'] },
+  { from: 'shipped',         to: 'out_for_delivery', who: ['seller'] },
   { from: 'shipped',         to: 'delivered', who: ['seller', 'admin'] },
+  { from: 'out_for_delivery', to: 'delivered', who: ['seller', 'admin'] },
 ];
 
 // The statuses, in plain words for messages.
@@ -31,6 +34,7 @@ const STATUS_WORDS = {
   accepted: 'accepted',
   packed: 'packed',
   shipped: 'shipped',
+  out_for_delivery: 'out for delivery',
   delivered: 'delivered',
   rejected: 'rejected',
   cancelled: 'cancelled',
@@ -44,9 +48,51 @@ const ACTION_WORDS = {
   rejected: 'reject it',
   packed: 'mark it packed',
   shipped: 'mark it shipped',
+  out_for_delivery: 'mark it out for delivery',
   delivered: 'mark it delivered',
   cancelled: 'cancel it',
 };
+
+// ---------- What the customer sees ----------
+
+// The customer's words for each status (tracking page, emails, the account page). Staff pages keep the exact statuses.
+const CUSTOMER_WORDS = {
+  pending_payment: 'Waiting for payment',
+  placed: 'Order confirmed',
+  accepted: 'Processing',
+  packed: 'Processing',
+  shipped: 'Dispatched',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  rejected: 'Rejected by the shop',
+  cancelled: 'Cancelled',
+};
+
+// The customer's tracker has 5 steps. Each status belongs to one of them (accepted and packed are both "Processing").
+const CUSTOMER_STEPS = [
+  { label: 'Order confirmed', statuses: ['placed'] },
+  { label: 'Processing', statuses: ['accepted', 'packed'] },
+  { label: 'Dispatched', statuses: ['shipped'] },
+  { label: 'Out for delivery', statuses: ['out_for_delivery'] },
+  { label: 'Delivered', statuses: ['delivered'] },
+];
+
+// The customer's words for one status.
+function customerWords(status) {
+  return CUSTOMER_WORDS[status] || status;
+}
+
+// The customer's tracker for one part: the 5 steps, each with the time it was first reached (or null), and which
+// step the part is at now (-1 while waiting for payment, or for a rejected or cancelled part).
+// history: the part's status_log lines, oldest first ({ status, at }).
+function customerTracker(status, history) {
+  const steps = CUSTOMER_STEPS.map((step) => {
+    const first = history.find((line) => step.statuses.includes(line.status));
+    return { label: step.label, at: first ? first.at : null };
+  });
+  const current = CUSTOMER_STEPS.findIndex((step) => step.statuses.includes(status));
+  return { steps, current };
+}
 
 // ---------- A new order ----------
 
@@ -101,7 +147,7 @@ async function changeStatusInOneGo(sellerOrderId, newStatus, who, details) {
 
   // A rejected or cancelled part gives its items back to the shop's stock. These statuses are final,
   // so this can only ever happen once for a seller order.
-  if (newStatus === 'rejected' || newStatus === 'cancelled') await putStockBack(order.id);
+  if (newStatus === 'rejected' || newStatus === 'cancelled') await putStockBack(order.id, newStatus, who.role);
   return db.get('SELECT * FROM seller_orders WHERE id = ?', order.id);
 }
 
@@ -180,10 +226,12 @@ function defaultCancelReason(move, details, who) {
 
 // Puts the items of a rejected or cancelled seller order back into the shop's stock (in product id order, like checkout,
 // so two transactions never wait for each other's products in a circle).
-async function putStockBack(sellerOrderId) {
+async function putStockBack(sellerOrderId, newStatus, byRole) {
   const items = await db.all('SELECT product_id, quantity FROM order_items WHERE seller_order_id = ? ORDER BY product_id, id', sellerOrderId);
   for (const item of items) {
     await db.run('UPDATE products SET stock = stock + ? WHERE id = ?', item.quantity, item.product_id);
+    // The stock history (stockLog.js, vendor team): order_rejected or order_cancelled, in the same transaction.
+    await require('./stockLog').recordStockChange(item.product_id, item.quantity, 'order_' + newStatus, { sellerOrderId, byRole });
   }
 }
 
@@ -193,4 +241,4 @@ function joinWithOr(words) {
   return words.slice(0, -1).join(', ') + ' or ' + words[words.length - 1];
 }
 
-module.exports = { MOVES, STATUS_WORDS, firstStatusFor, logFirstStatus, changeStatus };
+module.exports = { MOVES, STATUS_WORDS, CUSTOMER_WORDS, CUSTOMER_STEPS, customerWords, customerTracker, firstStatusFor, logFirstStatus, changeStatus };

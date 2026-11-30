@@ -142,6 +142,7 @@ router.put('/api/admin/promo-cards/:id', auth.requireRole('admin'), async (req, 
   if (!TONES.includes(tone)) throw new HttpError(400, 'Please choose one of the colours.');
   await checkLink(link);
   await db.run('UPDATE promo_cards SET title = ?, line = ?, link = ?, tone = ?, enabled = ? WHERE id = ?', title, line, link, tone, enabled, card.id);
+  await require('../audit').logAudit(req, 'promo.change', `promo card ${card.id} (${title})`, { enabled, link, tone });
   res.json({ ok: true, message: `${title}: ${enabled ? 'shown' : 'hidden'} on the home page.` });
 });
 
@@ -152,6 +153,7 @@ router.post('/api/admin/promo-cards/:id/photo', auth.requireRole('admin'), readP
   const fileName = await savePhoto(req.body);
   await db.run('UPDATE promo_cards SET photo = ? WHERE id = ?', fileName, card.id);
   await removeOldPhoto(card.photo);
+  await require('../audit').logAudit(req, 'promo.photo', `promo card ${card.id} (${card.title})`);
   res.json({ ok: true, photo_url: photoUrl(fileName), message: 'The photo was saved.' });
 });
 
@@ -162,6 +164,7 @@ router.post('/api/admin/categories/:id/photo', auth.requireRole('admin'), readPh
   const fileName = await savePhoto(req.body);
   await db.run('UPDATE categories SET photo = ? WHERE id = ?', fileName, category.id);
   await removeOldPhoto(category.photo);
+  await require('../audit').logAudit(req, 'category.photo', `category ${category.id} (${category.name})`);
   res.json({ ok: true, photo_url: photoUrl(fileName), message: `The photo of ${category.name} was saved.` });
 });
 

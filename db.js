@@ -446,6 +446,67 @@ const SCHEMA_SQL = `
     );
     CREATE INDEX IF NOT EXISTS product_photos_by_product ON product_photos(product_id, position);
 
+    -- Discovery team: "Find by photo". For each product photo, a short summary worked out in a browser (the admin's
+    -- "Index photos", or a visitor's page filling missing ones): a 64-part colour histogram (JSON numbers) and an 8x8
+    -- brightness hash (16 hex letters). photo = the file it was worked out from (a new photo makes it out of date).
+    CREATE TABLE IF NOT EXISTS product_photo_features (
+      product_id INTEGER PRIMARY KEY REFERENCES products(id),
+      photo TEXT NOT NULL,
+      colours TEXT NOT NULL,
+      shape_hash TEXT NOT NULL,
+      source TEXT NOT NULL CHECK (source IN ('admin', 'visitor')),
+      created_at TEXT NOT NULL
+    );
+
+    -- Vendor team: every change to a product's stock (stockLog.js writes it): how much, the stock after it, why, which
+    -- order (if any), who and when. reason: product_added, seller_added, seller_removed, bulk_import, order_placed,
+    -- order_cancelled, order_rejected, return_restocked. Rows are never changed.
+    CREATE TABLE IF NOT EXISTS stock_changes (
+      id SERIAL PRIMARY KEY,
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      seller_id INTEGER NOT NULL REFERENCES sellers(id),
+      quantity_change INTEGER NOT NULL,
+      stock_after INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      seller_order_id INTEGER REFERENCES seller_orders(id),
+      by_role TEXT NOT NULL,
+      at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS stock_changes_by_product ON stock_changes(product_id, id);
+
+    -- Admin team: the audit trail. One line for every admin action (who, what, on what, details, when). Never changed.
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER,
+      user_email TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS audit_log_by_time ON audit_log(at);
+
+    -- Gift box team: curated gift boxes (/gift-boxes) and the products in each. Prices are never kept here: the
+    -- server prices a box like any bag (/api/cart). Products are never removed from a box when they sell out; the
+    -- page shows them and skips them.
+    CREATE TABLE IF NOT EXISTS gift_boxes (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS gift_box_items (
+      id SERIAL PRIMARY KEY,
+      box_id INTEGER NOT NULL REFERENCES gift_boxes(id),
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      position INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (box_id, product_id)
+    );
+
     CREATE OR REPLACE FUNCTION search_text(value TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$ SELECT lower(normalize(value, NFC)) $$;
 `;
 
@@ -453,6 +514,7 @@ const SCHEMA_SQL = `
 async function createTables() {
   await db.exec(SCHEMA_SQL);
   await addMissingColumns();
+  await require('./fulfilment-tables').addFulfilmentTables(db); // fulfilment team: out_for_delivery, returns, notifications
   await lockTablesFromTheWebApi();
 }
 
@@ -495,12 +557,59 @@ const ADDED_COLUMNS = [
   ['sellers', 'gstin', "TEXT NOT NULL DEFAULT ''"],          // optional
   ['sellers', 'pickup_address', "TEXT NOT NULL DEFAULT ''"],
   ['sellers', 'pickup_pin', "TEXT NOT NULL DEFAULT ''"],
+  // Discovery team: "Handmade (as stated by the shop)", set by the seller per product; and the shop's "Meet the maker"
+  // words and its state (for /makers and the state filter). The vendor team's seller settings page edits them.
+  ['products', 'handmade', 'INTEGER NOT NULL DEFAULT 0 CHECK (handmade IN (0, 1))'],
+  ['sellers', 'state', "TEXT NOT NULL DEFAULT ''"],
+  ['sellers', 'story', "TEXT NOT NULL DEFAULT ''"],     // the maker's background, in their own words
+  ['sellers', 'how_made', "TEXT NOT NULL DEFAULT ''"],  // how their products are made
+  // Vendor team (shared with the discovery team, same names): the maker's profile and the handmade flag.
+  ['sellers', 'story', "TEXT NOT NULL DEFAULT ''"],      // the maker's story or background (up to 1000 characters)
+  ['sellers', 'how_made', "TEXT NOT NULL DEFAULT ''"],   // how the products are made (up to 1000 characters)
+  ['sellers', 'state', "TEXT NOT NULL DEFAULT ''"],      // the Indian state or union territory, like Rajasthan
+  ['sellers', 'maker_since', 'INTEGER'],                 // the year the maker started (optional)
+  ['products', 'handmade', 'INTEGER NOT NULL DEFAULT 0 CHECK (handmade IN (0, 1))'], // as stated by the shop
+  // Accounts team: customer accounts. An order placed while signed in is linked to the account (customer_id; guests
+  // leave it empty). checkout_key is the checkout page's one-time key, so a repeated "Place order" gives the first order.
+  ['users', 'name', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'phone', "TEXT NOT NULL DEFAULT ''"],
+  ['users', 'saved_address', "TEXT NOT NULL DEFAULT ''"], // JSON { house, street, city, state, pin } or ''
+  ['customer_orders', 'customer_id', 'INTEGER REFERENCES users(id)'],
+  ['customer_orders', 'checkout_key', 'TEXT'],
 ];
 async function addMissingColumns() {
   for (const [table, column, definition] of ADDED_COLUMNS) {
     await db.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${definition}`);
   }
   await fillPaymentPublicIds();
+  await addCustomerAccounts();
+}
+
+// Accounts team: lets users.role be 'customer' too, and adds the wishlist table and the order indexes. Safe to run
+// again and again: the old role rules are only swapped (in the set-up's transaction) while they do not know
+// 'customer' yet, and every existing row already fits the new rules, so no row is ever changed or lost.
+async function addCustomerAccounts() {
+  const rules = await db.all(`
+    SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+    WHERE conrelid = 'users'::regclass AND contype = 'c'`);
+  const knowsCustomers = rules.some((rule) => rule.conname === 'users_role_with_customer');
+  if (!knowsCustomers) {
+    for (const rule of rules.filter((r) => r.definition.includes('role'))) {
+      await db.exec(`ALTER TABLE users DROP CONSTRAINT "${rule.conname.replace(/"/g, '')}"`);
+    }
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_with_customer CHECK (role IN ('admin', 'seller', 'customer'))`);
+    await db.exec(`ALTER TABLE users ADD CONSTRAINT users_role_shop_with_customer CHECK (
+      (role = 'admin' AND seller_id IS NULL) OR (role = 'seller' AND seller_id IS NOT NULL) OR (role = 'customer' AND seller_id IS NULL))`);
+  }
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS wishlist (
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, product_id)
+    );
+    CREATE INDEX IF NOT EXISTS customer_orders_by_customer ON customer_orders(customer_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_orders_checkout_key ON customer_orders(checkout_key);`);
 }
 
 // Gives every payment without one a random public id (32 hex letters), and makes public ids unique.
@@ -1091,6 +1200,38 @@ async function useNewChristmasTilePhoto() {
   await db.run("INSERT INTO settings (key, value) VALUES ('christmas_tile_photo_v2', 'done')");
 }
 
+// Gift box team: three curated gift boxes, each made of real sample products from several shops (found by name).
+const SAMPLE_GIFT_BOXES = [
+  ['Festive treats', 'festive-treats', 'Sweets, chai and diyas from three kitchens and studios, for a festive evening at home.',
+    ['Desi Ghee Thekua', 'Khaja Layered Sweet', 'Masala Chai Blend', 'Jaggery Peanut Chikki', 'Clay Diya Set (12)']],
+  ['Home with clay and colour', 'home-with-clay-and-colour', 'A clay vase, painted coasters, a block-printed runner and a crochet flower pot for a brighter room.',
+    ['Clay Bud Vase', 'Madhubani Fish Coaster Set', 'Block-printed Cotton Table Runner', 'Crochet Sunflower Pot']],
+  ['Little ones', 'little-ones', 'Soft, hand-made things for a baby or a small child: crochet, muslin and clay toys.',
+    ['Crochet Baby Booties and Cap', 'Muslin Baby Bibs', 'Clay Spinning Tops', 'Crochet Finger Puppets']],
+];
+
+// The sample gift boxes, added once (settings gift_boxes_v1), so a box the admin changes or switches off stays that way.
+// A product name that is not found is simply left out.
+async function addSampleGiftBoxes() {
+  if (await db.get("SELECT 1 FROM settings WHERE key = 'gift_boxes_v1'")) return;
+  let position = 0;
+  for (const [name, slug, description, productNames] of SAMPLE_GIFT_BOXES) {
+    position += 1;
+    await db.run(`INSERT INTO gift_boxes (name, slug, description, enabled, position, created_at) VALUES (?, ?, ?, 1, ?, ?)
+      ON CONFLICT (slug) DO NOTHING`, name, slug, description, position, nowIso());
+    const box = await db.get('SELECT id FROM gift_boxes WHERE slug = ?', slug);
+    let itemPosition = 0;
+    for (const productName of productNames) {
+      const product = await db.get('SELECT id FROM products WHERE name = ? AND deleted = 0 ORDER BY id LIMIT 1', productName);
+      if (!product) continue;
+      itemPosition += 1;
+      await db.run('INSERT INTO gift_box_items (box_id, product_id, position) VALUES (?, ?, ?) ON CONFLICT (box_id, product_id) DO NOTHING',
+        box.id, product.id, itemPosition);
+    }
+  }
+  await db.run("INSERT INTO settings (key, value) VALUES ('gift_boxes_v1', 'done')");
+}
+
 // The promo cards, added once (when there are none).
 async function addSamplePromoCards() {
   if ((await db.get('SELECT COUNT(*) AS n FROM promo_cards')).n > 0) return;
@@ -1261,6 +1402,7 @@ async function addSampleProducts(shopIds, categoryIds) {
 // data or the photos change, it changes by itself, so nobody has to remember to bump a number.
 function makeSetupVersion() {
   const hash = crypto.createHash('sha256').update(fs.readFileSync(__filename));
+  hash.update(fs.readFileSync(path.join(__dirname, 'fulfilment-tables.js'))); // its tables are part of the set-up too
   if (fs.existsSync(SAMPLE_PHOTOS_DIR)) {
     for (const file of fs.readdirSync(SAMPLE_PHOTOS_DIR).sort()) {
       hash.update(file + ':' + fs.statSync(path.join(SAMPLE_PHOTOS_DIR, file)).size + ';');
@@ -1303,6 +1445,9 @@ async function runFullSetup() {
     await useBoardPhotos();
     await addSampleDetails();
     await addSampleGalleryPhotos();
+    await addSampleGiftBoxes(); // gift box team: the curated boxes, once
+    await require('./sample-stories').fillSampleStories(db); // discovery team: sample shops' state and maker story
+    await require('./sample-stories').markSampleHandmade(db);
     await saveSetupMark('setup_version');
     return isNew;
   });

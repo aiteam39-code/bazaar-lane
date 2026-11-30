@@ -12,6 +12,8 @@ async function loadCommissions() {
     clearLoadProblem(commissionsMessage);
     if (!dataChanged('commissions', data)) return;
     document.getElementById('default-percent').value = percentOf(data.default_bps);
+    const calcRate = document.getElementById('calc-percent');
+    if (!calcRate.value) calcRate.value = percentOf(data.default_bps); // the calculator starts with the default rate
     const offer = data.early_bird;
     document.getElementById('early-slots').value = String(offer.slots);
     document.getElementById('early-percent').value = percentOf(offer.bps);
@@ -86,3 +88,30 @@ document.getElementById('new-category').addEventListener('submit', (event) => {
 });
 
 refreshEvery5Seconds(loadCommissions);
+
+// ---------- The commission calculator ----------
+
+// Work it out: the server does the sum with the same rules as real orders (whole paise, half a paisa rounds up).
+document.getElementById('calculator').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const result = document.getElementById('calc-result');
+  const params = new URLSearchParams({
+    amount: document.getElementById('calc-amount').value.trim(),
+    percent: document.getElementById('calc-percent').value.trim(),
+    shipping: document.getElementById('calc-shipping').value.trim(),
+  });
+  try {
+    const sum = await api('GET', '/api/commission-calculator?' + params);
+    const lines = [
+      ['Items', formatMoney(sum.amount)],
+      [`Commission (${sum.bps / 100}% of the items)`, formatMoney(sum.commission)],
+    ];
+    if (sum.shipping) lines.push(['Shipping (no commission)', formatMoney(sum.shipping)]);
+    lines.push(['The shop gets', formatMoney(sum.shop_gets)]);
+    const list = make('dl', 'definitions calc-lines');
+    for (const [term, value] of lines) list.append(make('dt', '', term), make('dd', '', value));
+    result.replaceChildren(list);
+  } catch (error) {
+    result.replaceChildren(make('p', 'message error', error.message));
+  }
+});

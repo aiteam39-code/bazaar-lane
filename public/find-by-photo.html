@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Find by photo - Bazaar Lane</title>
+  <meta name="description" content="Find products with similar colours and shapes.">
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header" data-customer-header></header>
+
+  <main class="shop-main">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">›</span> <span>Find by photo</span></nav>
+    <h1>Find by photo</h1>
+    <p>Pick a picture of something you like, and we show products whose photos have similar colours and shapes.</p>
+    <ul class="facts small">
+      <li>It matches by colour and shape only. It does not know what is in the picture, so a red scarf can bring up a red jar.</li>
+      <li>Your picture stays on your device. Only a short summary of its colours and shape (64 numbers and a short code) is sent to find matches.</li>
+      <li>Products without a photo of their own cannot be matched.</li>
+    </ul>
+
+    <form id="photo-form" class="card photo-pick" aria-label="Find by photo">
+      <div class="field">
+        <label for="photo-file">Choose a picture (JPEG, PNG or WebP)</label>
+        <input id="photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/*">
+      </div>
+      <img id="photo-preview" class="photo-preview hidden" alt="Your chosen picture">
+      <button id="photo-find" type="submit" class="accent" disabled>Find similar products</button>
+      <div id="message" class="message" role="alert"></div>
+    </form>
+
+    <section aria-labelledby="results-title">
+      <h2 id="results-title" class="hidden">Closest matches first</h2>
+      <p id="result-count" class="muted" role="status"></p>
+      <div id="products" class="product-grid"></div>
+    </section>
+
+    <section class="card" aria-labelledby="words-title">
+      <h2 id="words-title">Or search by words</h2>
+      <form class="words-form" method="get" action="/search" role="search">
+        <label for="words-box" class="visually-hidden">Search products</label>
+        <input id="words-box" name="q" type="search" maxlength="60" placeholder="For example: clay pot">
+        <button type="submit" class="secondary">Search</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer" data-customer-footer></footer>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/photo-summary.js" defer></script>
+  <script src="/find-by-photo.js" defer></script>
+</body>
+</html>

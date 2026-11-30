@@ -13,10 +13,21 @@
   <main>
     <h1>Orders</h1>
     <p class="muted">Every customer order, newest first, with each shop's part. Cancel a part that is not shipped yet, or mark a shipped part delivered.</p>
+    <form id="order-search" class="filter-bar" role="search" novalidate>
+      <div class="field"><label for="order-words">Order code, customer name, email or phone</label><input id="order-words" type="search" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="order-shop">Shop</label><select id="order-shop"><option value="">All shops</option></select></div>
+      <div class="field filter-buttons"><button type="submit">Search</button><button type="button" id="order-clear" class="secondary">Clear filters</button></div>
+    </form>
+    <section class="card" aria-labelledby="revenue-title">
+      <h2 id="revenue-title">Platform revenue</h2>
+      <p class="muted small">Revenue = commission on delivered parts, minus commission given back on returns. Commission on parts that are not delivered yet is waiting, not earned. Commission is on the items only, never on shipping or gift wrap.</p>
+      <div id="revenue" class="tiles"></div>
+      <p id="revenue-note" class="muted small"></p>
+    </section>
     <p id="counts" class="muted"></p>
     <div id="message" class="message" role="status"></div>
     <div id="order-list"></div>
-    <p id="no-orders" class="muted hidden">No orders yet.</p>
+    <p id="no-orders" class="muted hidden">No orders match.</p>
     <p id="more-orders" class="muted hidden">Showing the newest 200 orders.</p>
   </main>
 

@@ -12,15 +12,18 @@
 
   <main>
     <h1>All products</h1>
-    <form id="search-form" class="search-row" role="search" novalidate>
-      <label for="search" class="visually-hidden">Search a product or a shop</label>
-      <input id="search" type="search" maxlength="60" placeholder="Search a product or a shop" autocomplete="off">
-      <button type="submit">Search</button>
+    <form id="search-form" class="filter-bar" role="search" novalidate>
+      <div class="field"><label for="search">Product or shop name</label><input id="search" type="search" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="filter-shop">Shop</label><select id="filter-shop"><option value="">All shops</option></select></div>
+      <div class="field"><label for="filter-category">Category</label><select id="filter-category"><option value="">All categories</option></select></div>
+      <div class="field"><label for="filter-status">Status</label><select id="filter-status"><option value="">Every status</option></select></div>
+      <div class="field filter-buttons"><button type="submit">Search</button><button type="button" id="clear-filters" class="secondary">Clear filters</button></div>
     </form>
     <p id="counts" class="muted"></p>
     <div id="message" class="message" role="status"></div>
     <div id="product-list" class="grid"></div>
-    <p id="empty" class="muted hidden">No products found.</p>
+    <p id="empty" class="muted hidden">No products match these filters.</p>
+    <p id="more" class="muted hidden">Showing the first 200. Narrow the filters to see the rest.</p>
   </main>
 
   <script src="/vendor/react.js" defer></script>

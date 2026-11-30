@@ -6,7 +6,7 @@ const auth = require('../auth');
 const router = express.Router();
 
 // Where each role goes after logging in.
-const HOME_PAGE = { admin: '/admin/', seller: '/seller/' };
+const HOME_PAGE = { admin: '/admin/', seller: '/seller/', customer: '/account' };
 
 // Log in with email and password. Starts the session cookie.
 router.post('/api/login', async (req, res) => {
@@ -22,7 +22,8 @@ router.post('/api/logout', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Who is logged in. A seller also gets their own shop, its status, and the reason if it was rejected or suspended.
+// Who is logged in (admin, seller or customer). A seller also gets their own shop, its status, and the reason if it
+// was rejected or suspended.
 router.get('/api/me', auth.requireLogin, async (req, res) => {
   const me = { email: req.user.email, role: req.user.role, shop: null };
   if (req.user.role === 'seller') {

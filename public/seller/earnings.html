@@ -19,6 +19,23 @@
       <p id="balance-words" class="small"></p>
       <p id="rate-line" class="small muted"></p>
     </section>
+    <section id="breakdown" class="card hidden" aria-labelledby="breakdown-title">
+      <h2 id="breakdown-title">Your money, step by step</h2>
+      <div id="breakdown-tiles" class="tiles"></div>
+      <p id="breakdown-sum" class="small"></p>
+      <details class="analytics-terms">
+        <summary>What each number means</summary>
+        <ul class="plain-list small">
+          <li>Gross sales: items, shipping and gift wrap of your delivered orders.</li>
+          <li>Commission: the marketplace's share, on the items only, at the rate copied into each order when it was placed.</li>
+          <li>Net earnings: gross sales minus commission.</li>
+          <li>Cash you kept: cash-on-delivery orders, where you collected the money from the customer yourself.</li>
+          <li>Return adjustments: what you give back when a returned item is refunded (your share of it).</li>
+          <li>Paid out: payouts the admin recorded. An order says Paid only when a recorded payout covers it (oldest orders first).</li>
+          <li>Pending settlement: what the marketplace still owes you. Below 0, you owe commission.</li>
+        </ul>
+      </details>
+    </section>
     <section class="card" aria-labelledby="paid-title">
       <h2 id="paid-title">When you get paid</h2>
       <p id="schedule-line">Paid every Monday for orders delivered the week before, minus the commission.</p>
@@ -32,7 +49,11 @@
     <h2>Delivered orders</h2>
     <div class="table-scroll"><table class="split" id="order-table"></table></div>
     <p id="no-orders" class="muted hidden">Nothing delivered yet. Each order is booked here once it is delivered.</p>
-    <h2>Payouts</h2>
+    <div id="adjustment-box" class="hidden">
+      <h2>Return adjustments</h2>
+      <ul id="adjustment-list" class="plain-list"></ul>
+    </div>
+    <h2>Payout history</h2>
     <ul id="payout-list" class="plain-list"></ul>
     <p id="no-payouts" class="muted hidden">No payouts yet.</p>
     </div>

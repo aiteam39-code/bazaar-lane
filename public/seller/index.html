@@ -23,6 +23,34 @@
         <ul id="low-list" class="plain-list"></ul>
       </section>
       <section class="card" aria-label="Sales by buyer"><div id="sales-chart"></div></section>
+      <section id="analytics" class="card analytics" aria-labelledby="analytics-title">
+        <div class="analytics-head">
+          <h2 id="analytics-title">How your shop is doing</h2>
+          <div class="field analytics-period">
+            <label for="analytics-days">Period</label>
+            <select id="analytics-days">
+              <option value="7">Last 7 days</option>
+              <option value="30" selected>Last 30 days</option>
+              <option value="90">Last 90 days</option>
+              <option value="365">Last 12 months</option>
+            </select>
+          </div>
+        </div>
+        <div id="analytics-tiles" class="tiles"></div>
+        <h3>Best-selling products</h3>
+        <div class="table-scroll"><table id="best-table" class="split"></table></div>
+        <p id="no-best" class="muted hidden">No orders in this period yet.</p>
+        <div id="orders-chart" class="analytics-chart"></div>
+        <details class="analytics-terms">
+          <summary>How these numbers are counted</summary>
+          <ul class="plain-list small">
+            <li>Orders: your parts of orders that reached you in the period (online orders count once they are paid).</li>
+            <li>Cancellation rate: cancelled and rejected orders divided by all orders in the period.</li>
+            <li>Return rate: return requests made in the period divided by orders delivered in the period.</li>
+            <li>Best sellers: units sold in the period's orders that were not cancelled or rejected. Sales are the items only, before commission.</li>
+          </ul>
+        </details>
+      </section>
     </section>
     <nav id="shop-links" class="big-links hidden">
       <a class="card big-link" href="/seller/orders.html"><span>Orders</span><span id="orders-badge" class="count hidden"></span></a>

@@ -73,6 +73,7 @@ function fillStateList(states) {
     select.append(option);
   }
   restoreDraft();
+  fillFromAccount();
 }
 
 // ---------- The details typed so far: kept on this device, so a failed payment or a reload never empties the form ----------
@@ -349,8 +350,12 @@ checkoutForm.addEventListener('submit', async (event) => {
       phone_token: phoneToken,
       gifts: readGiftChoices(),
       items: readCart(),
+      checkout_key: checkoutKey(),
+      save_address: saveAddressChosen(),
     });
+    forgetCheckoutKey(); // accounts team: the next order gets a new key
     rememberOrder({ code: result.code, token: result.tracking_url.split('/')[2], total: result.grand_total, at: new Date().toISOString() });
+    forgetBoxGiftNotes(); // gift box team: the notes are in the order now
     if (!result.payment) {
       saveCart([]);
       forgetDraft();
@@ -426,11 +431,32 @@ function showGiftOptions(groups) {
     message.maxLength = 200;
     message.rows = 2;
     message.dataset.giftMessage = group.shop_slug;
+    message.value = boxGiftNoteFor(group.shop_slug); // gift box team: a note written on /gift-boxes
     messageLabel.htmlFor = message.id;
     box.append(messageLabel, message);
     return box;
   }));
   document.getElementById('gift-options').classList.remove('hidden');
+}
+
+// Gift box team: the gift note a box on /gift-boxes left for this shop ('' when none). Only a plain text, at most 200.
+function boxGiftNoteFor(shopSlug) {
+  try {
+    const shops = (JSON.parse(localStorage.getItem('bazaarGiftNotes') || '{}') || {}).shops || {};
+    const note = shops[shopSlug];
+    return typeof note === 'string' ? note.slice(0, 200) : '';
+  } catch (error) {
+    return '';
+  }
+}
+
+// Gift box team: once an order is placed, the box notes are in it, so they are forgotten in this browser.
+function forgetBoxGiftNotes() {
+  try {
+    localStorage.removeItem('bazaarGiftNotes');
+  } catch (error) {
+    // nothing was saved
+  }
 }
 
 // What the customer chose: { slug: { wrap, message } }. Never a price: the server prices the wrap.
@@ -477,6 +503,94 @@ async function sendPaymentResult(result) {
     playSound('error');
     showMessage(formMessage, error.message, 'error');
   }
+}
+
+// ---------- Accounts team: the one-time checkout key, and a signed-in customer's details ----------
+
+const CHECKOUT_KEY = 'bazaarCheckoutKey'; // kept for this tab until an order goes through
+
+// The key sent with "Place order": made at random once, and sent again if the same order is sent again (a double
+// press or a retry), so the server gives back the first order instead of making a second one.
+function checkoutKey() {
+  if (window.bazaarCheckoutKeyInMemory) return window.bazaarCheckoutKeyInMemory;
+  let key = null;
+  try {
+    key = sessionStorage.getItem(CHECKOUT_KEY);
+  } catch (e) {
+    key = null; // storage switched off: the key lives only while this page stays open
+  }
+  if (!key || !/^[a-f0-9]{32}$/.test(key)) key = randomHex(16);
+  window.bazaarCheckoutKeyInMemory = key;
+  try {
+    sessionStorage.setItem(CHECKOUT_KEY, key);
+  } catch (e) {
+    // kept in memory only
+  }
+  return key;
+}
+
+// 32 random letters a-f and digits from the browser's own random numbers.
+function randomHex(bytes) {
+  const numbers = crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(numbers, (n) => n.toString(16).padStart(2, '0')).join('');
+}
+
+// After an order went through, the next order needs a new key.
+function forgetCheckoutKey() {
+  window.bazaarCheckoutKeyInMemory = null;
+  try {
+    sessionStorage.removeItem(CHECKOUT_KEY);
+  } catch (e) {
+    // nothing kept
+  }
+}
+
+// A signed-in customer: their name, email, phone and saved address go into the empty boxes, and a tick box offers
+// to save this order's address. A guest gets a short note that signing in is possible (never needed).
+async function fillFromAccount() {
+  const status = await accountStatus();
+  if (!status.signed_in) return showSignInNote();
+  let me;
+  try {
+    me = await api('GET', '/api/account');
+  } catch (error) {
+    return showSignInNote();
+  }
+  const fill = { 'customer-name': me.name, email: me.email, phone: me.phone };
+  if (me.address) Object.assign(fill, { house: me.address.house, street: me.address.street, city: me.address.city, state: me.address.state, pin: me.address.pin });
+  for (const [id, value] of Object.entries(fill)) {
+    const box = document.getElementById(id);
+    if (box && box.value === '' && value) box.value = value;
+  }
+  showSaveAddressChoice();
+}
+
+// "Have an account? Log in ..." at the top of the details (once).
+function showSignInNote() {
+  if (document.querySelector('.checkout-account-note')) return;
+  const note = make('p', 'small muted checkout-account-note', 'Have an account? ');
+  const link = make('a', '', 'Log in');
+  link.href = '/login.html?next=/checkout.html';
+  note.append(link, ' to fill in your details and keep this order in your account. You can also check out as a guest.');
+  checkoutForm.querySelector('h2').after(note);
+}
+
+// The "Save this address to my account" tick box, under the address (on by default; only for a signed-in customer).
+function showSaveAddressChoice() {
+  if (document.getElementById('save-address')) return;
+  const label = make('label', 'choice');
+  const tick = make('input');
+  tick.type = 'checkbox';
+  tick.id = 'save-address';
+  tick.checked = true;
+  label.append(tick, ' Save this address to my account');
+  checkoutForm.querySelector('.address-fields').after(label);
+}
+
+// true or false when the tick box is there; undefined for a guest (the server saves nothing for guests anyway).
+function saveAddressChosen() {
+  const tick = document.getElementById('save-address');
+  return tick ? tick.checked : undefined;
 }
 
 loadCheckout();

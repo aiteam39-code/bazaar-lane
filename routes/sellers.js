@@ -12,6 +12,15 @@ const { HttpError } = auth;
 const SHOP_TABS = ['pending', 'active', 'suspended', 'rejected'];
 const RETURN_CHOICES = [0, 7, 10, 15, 30]; // days to return a product (0 = no returns)
 const MOST_SHIPPING = rupees(10000);     // a shipping fee or free-shipping limit is at most Rs 10,000
+const MOST_PROFILE_TEXT = 1000; // the maker's story and "how it is made" are each at most 1000 characters
+// The states and union territories of India, for the maker's state (Shop settings, the makers page's filter).
+const INDIAN_STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh',
+  'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha',
+  'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+  'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
+  'Ladakh', 'Lakshadweep', 'Puducherry',
+];
 
 // What the admin may do to a shop: which statuses it can start from, the new status, and whether a reason is needed.
 const SHOP_ACTIONS = {
@@ -89,6 +98,7 @@ router.post('/api/admin/shops/:id/:action', auth.requireRole('admin'), async (re
   });
   if (actionName === 'approve') await mail.sendShopDecision(shop.id, true);
   if (actionName === 'reject') await mail.sendShopDecision(shop.id, false, reason);
+  await require('../audit').logAudit(req, 'shop.' + actionName, `shop ${shop.id} (${shop.shop_name})`, { from: shop.status, to: action.to, reason: reason || undefined });
 
   res.json({ ok: true, status: action.to, message: `${shop.shop_name} is now ${action.to}.` });
 });
@@ -96,7 +106,7 @@ router.post('/api/admin/shops/:id/:action', auth.requireRole('admin'), async (re
 // Seller: their own shop settings and payout details (a suspended shop may look; a pending shop may get ready).
 router.get('/api/seller/shop', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
   const payout = await db.get(`SELECT ${PAYOUT_COLUMNS} FROM sellers WHERE id = ?`, req.shop.id);
-  res.json({ shop: await shopSettings(req.shop.id), payout, return_choices: RETURN_CHOICES });
+  res.json({ shop: await shopSettings(req.shop.id), payout, return_choices: RETURN_CHOICES, states: INDIAN_STATES });
 });
 
 // Seller: change their shop's name, description, city, dispatch days, return window, shipping fee and free-shipping
@@ -108,9 +118,9 @@ router.put('/api/seller/shop', auth.requireSeller('active', 'pending'), async (r
   if (sameName) throw new HttpError(409, 'Another shop already has this name. Please choose another name.');
   await db.run(`
     UPDATE sellers SET shop_name = ?, description = ?, city = ?, dispatch_days = ?, return_days = ?, shipping_fee = ?,
-      free_shipping_over = ?, gift_wrap_price = ? WHERE id = ?`,
+      free_shipping_over = ?, gift_wrap_price = ?, story = ?, how_made = ?, state = ?, maker_since = ? WHERE id = ?`,
     form.shopName, form.description, form.city, form.dispatchDays, form.returnDays, form.shippingFee,
-      form.freeShippingOver, form.giftWrapPrice, req.shop.id);
+      form.freeShippingOver, form.giftWrapPrice, form.story, form.howMade, form.state, form.makerSince, req.shop.id);
   res.json({ ok: true, shop: await shopSettings(req.shop.id), message: 'Your shop settings were saved.' });
 });
 
@@ -284,7 +294,8 @@ async function createPendingShop(form) {
 // One shop's settings, as the seller sees them (the money in paise).
 async function shopSettings(shopId) {
   return db.get(`
-    SELECT shop_name, slug, description, city, dispatch_days, return_days, shipping_fee, free_shipping_over, gift_wrap_price, status
+    SELECT shop_name, slug, description, city, dispatch_days, return_days, shipping_fee, free_shipping_over, gift_wrap_price, status,
+           story, how_made, state, maker_since
     FROM sellers WHERE id = ?`, shopId);
 }
 
@@ -311,7 +322,26 @@ function readShopSettings(body) {
   const wrapText = String(body.gift_wrap_price ?? '0').trim() || '0';
   const giftWrapPrice = paiseFromRupeesText(wrapText);
   if (giftWrapPrice === null || giftWrapPrice > MOST_SHIPPING) throw new HttpError(400, 'Gift wrap must be in rupees, from 0 (not offered) to 10,000, like 30.');
-  return { shopName, description, city, dispatchDays, returnDays, shippingFee, freeShippingOver, giftWrapPrice };
+  const maker = readMakerProfile(body);
+  return { shopName, description, city, dispatchDays, returnDays, shippingFee, freeShippingOver, giftWrapPrice, ...maker };
+}
+
+// The maker's profile ("Meet the maker" on the shop page): their story, how the products are made (each up to 1000
+// characters, may be empty), their state (from the list, or empty) and the year they started (optional).
+function readMakerProfile(body) {
+  const story = auth.cleanText(body.story);
+  if (story.length > MOST_PROFILE_TEXT) throw new HttpError(400, `Your story must be ${MOST_PROFILE_TEXT} characters or fewer.`);
+  const howMade = auth.cleanText(body.how_made);
+  if (howMade.length > MOST_PROFILE_TEXT) throw new HttpError(400, `How your products are made must be ${MOST_PROFILE_TEXT} characters or fewer.`);
+  const state = auth.cleanText(body.state);
+  if (state !== '' && !INDIAN_STATES.includes(state)) throw new HttpError(400, 'Please choose your state from the list.');
+  const yearText = String(body.maker_since ?? '').trim();
+  const thisYear = new Date().getFullYear();
+  const makerSince = yearText === '' ? null : Number(yearText);
+  if (makerSince !== null && (!/^\d{4}$/.test(yearText) || makerSince < 1900 || makerSince > thisYear)) {
+    throw new HttpError(400, `Making since must be a year from 1900 to ${thisYear}, like 2015, or empty.`);
+  }
+  return { story, howMade, state, makerSince };
 }
 
 // A shop was approved: remember when, and put it in the early-bird group while the offer has places left
@@ -347,3 +377,4 @@ module.exports.PAYOUT_COLUMNS = PAYOUT_COLUMNS;
 module.exports.withMaskedPayoutDetails = withMaskedPayoutDetails;
 module.exports.PAYOUT_SCHEDULE = PAYOUT_SCHEDULE;
 module.exports.payoutExample = payoutExample;
+module.exports.INDIAN_STATES = INDIAN_STATES;

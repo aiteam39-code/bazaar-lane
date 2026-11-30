@@ -52,6 +52,19 @@ function showProduct(data) {
   showRelated('similar', similar);
   setUpReport(product);
   document.getElementById('product').classList.remove('hidden');
+  loadPickedForYou(product.id);
+}
+
+// "Picked for you" under Similar products (picked-for-you.js, loaded only now): this product is remembered as
+// recently viewed in this browser, and is not shown in the row itself.
+function loadPickedForYou(id) {
+  const script = document.createElement('script');
+  script.src = '/picked-for-you.js';
+  script.addEventListener('load', () => {
+    rememberViewed(id);
+    showPickedForYou({ afterId: 'similar-section', exclude: [id], limit: 4 });
+  });
+  document.head.append(script);
 }
 
 // ---------- Photos and details ----------

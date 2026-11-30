@@ -150,12 +150,14 @@ router.get('/api/admin/payments', auth.requireRole('admin'), async (req, res) =>
 router.post('/api/admin/settings/cod', auth.requireRole('admin'), async (req, res) => {
   const enabled = (req.body || {}).enabled === true;
   await db.run("UPDATE settings SET value = ? WHERE key = 'cod_enabled'", enabled ? '1' : '0');
+  await require('../audit').logAudit(req, 'payments.cod', 'cash on delivery', { enabled });
   res.json({ ok: true, cod_enabled: enabled, message: enabled ? 'Cash on delivery is on.' : 'Cash on delivery is off.' });
 });
 
 // The admin runs the 30-minute check now (it also runs by itself every minute).
 router.post('/api/admin/payments/run-expiry', auth.requireRole('admin'), async (req, res) => {
   const cancelled = await payments.cancelExpiredPayments();
+  await require('../audit').logAudit(req, 'payments.expiry', 'unpaid online orders', { cancelled });
   res.json({ ok: true, cancelled, message: cancelled ? `${cancelled} unpaid order${cancelled === 1 ? ' was' : 's were'} cancelled.` : 'No unpaid order is older than 30 minutes.' });
 });
 
@@ -164,6 +166,7 @@ router.post('/api/admin/parts/:id/refund', auth.requireRole('admin'), async (req
   const id = auth.readId(req.params.id);
   if (!id) throw new HttpError(404, 'That part of the order does not exist.');
   const done = await payments.refund(id);
+  await require('../audit').logAudit(req, 'refund.retry', 'part ' + id, { amount: done.amount });
   res.json({ ok: true, message: `Refunded ${formatMoney(done.amount)}.` });
 });
 

@@ -99,6 +99,7 @@ router.post('/api/admin/reviews/:id/:action', auth.requireRole('admin'), async (
   if (action !== 'hide' && action !== 'show') throw new HttpError(404, 'That action does not exist.');
   const done = await db.run('UPDATE reviews SET hidden = ? WHERE id = ?', action === 'hide' ? 1 : 0, auth.readId(req.params.id));
   if (done.changes !== 1) throw new HttpError(404, 'That review does not exist.');
+  await require('../audit').logAudit(req, 'review.' + action, 'review ' + req.params.id);
   res.json({ ok: true, message: action === 'hide' ? 'The review is hidden.' : 'The review is shown again.' });
 });
 
@@ -123,12 +124,14 @@ router.post('/api/admin/reports/:id/:action', auth.requireRole('admin'), async (
   if (report.status !== 'open') throw new HttpError(400, 'This report is already handled.');
   if (action === 'dismiss') {
     await db.run("UPDATE reports SET status = 'dismissed' WHERE id = ? AND status = 'open'", report.id);
+    await require('../audit').logAudit(req, 'report.dismiss', `report ${report.id}, product ${report.product_id}`);
     return res.json({ ok: true, message: 'The report is dismissed. The product stays on sale.' });
   }
   await db.tx(async () => {
     await db.run('UPDATE products SET hidden = 1, hidden_reason = ? WHERE id = ?', 'Reported: ' + report.reason.slice(0, 180), report.product_id);
     await db.run("UPDATE reports SET status = 'hidden' WHERE product_id = ? AND status = 'open'", report.product_id);
   });
+  await require('../audit').logAudit(req, 'report.hide', `report ${report.id}, product ${report.product_id}`, { reason: report.reason });
   res.json({ ok: true, message: 'The product is hidden. It can no longer be seen or bought.' });
 });
 

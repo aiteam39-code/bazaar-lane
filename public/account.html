@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your account - Bazaar Lane</title>
+  <meta name="description" content="Your orders, wishlist and saved details.">
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header" data-customer-header></header>
+
+  <main class="shop-main narrow-wide account-page">
+    <h1>Your account</h1>
+    <div id="page-message" class="message" role="alert"></div>
+
+    <!-- A visitor who is not signed in -->
+    <section id="signed-out" class="card status-card hidden" aria-labelledby="signed-out-title">
+      <h2 id="signed-out-title">Sign in to see your account</h2>
+      <p class="muted">Your account keeps your orders and wishlist in one place. You can still shop and check out without one.</p>
+      <p class="account-actions">
+        <a class="button accent" href="/login.html?next=/account">Log in</a>
+        <a class="button secondary" href="/register?next=/account">Create an account</a>
+      </p>
+      <p class="muted small">Ordered as a guest? <a href="/find-my-orders.html">Find my orders</a> emails you every tracking link.</p>
+    </section>
+
+    <!-- A seller or the admin -->
+    <section id="staff-note" class="card status-card hidden">
+      <h2>This page is for customer accounts</h2>
+      <p class="muted">You are logged in to run a shop or the marketplace. Log out first to use a customer account.</p>
+    </section>
+
+    <div id="signed-in" class="hidden">
+      <p id="greeting" class="muted"></p>
+
+      <section class="account-section" aria-labelledby="orders-title">
+        <h2 id="orders-title">Your orders</h2>
+        <p class="muted small">Orders placed while signed in. Orders placed as a guest are under <a href="/orders.html">My orders</a> on the device you used, or <a href="/find-my-orders.html">Find my orders</a>.</p>
+        <div id="order-list"></div>
+        <p id="no-orders" class="muted hidden">No orders yet. <a href="/">Start shopping</a></p>
+      </section>
+
+      <section class="account-section" aria-labelledby="wishlist-title">
+        <h2 id="wishlist-title">Wishlist</h2>
+        <div id="wishlist-list" class="wishlist-list"></div>
+        <p id="no-wishlist" class="muted hidden">Nothing saved yet. Press the heart on a product to save it here.</p>
+      </section>
+
+      <section class="account-section" aria-labelledby="details-title">
+        <h2 id="details-title">Your details</h2>
+        <form id="details-form" class="card" novalidate>
+          <p class="small">Email (your log-in): <strong id="account-email"></strong></p>
+          <div class="field">
+            <label for="name">Name</label>
+            <input id="name" type="text" autocomplete="name" maxlength="60" required aria-describedby="name-error">
+            <p class="field-error" id="name-error"></p>
+          </div>
+          <div class="field">
+            <label for="phone">Mobile number (optional)</label>
+            <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" aria-describedby="phone-error">
+            <p class="field-error" id="phone-error"></p>
+          </div>
+          <div id="details-message" class="message" role="status"></div>
+          <button type="submit" class="secondary">Save details</button>
+        </form>
+        <div class="card">
+          <h3>Saved delivery address</h3>
+          <p id="saved-address" class="saved-address"></p>
+          <div id="address-message" class="message" role="status"></div>
+          <button type="button" id="remove-address" class="secondary hidden">Remove saved address</button>
+        </div>
+      </section>
+
+      <p><button type="button" id="log-out" class="secondary">Log out</button></p>
+    </div>
+
+    <!-- A guest's wishlist, kept in this browser -->
+    <section id="guest-wishlist" class="account-section hidden" aria-labelledby="guest-wishlist-title">
+      <h2 id="guest-wishlist-title">Saved on this device</h2>
+      <p class="muted small">Sign in and these join your account's wishlist.</p>
+      <div id="guest-wishlist-list" class="wishlist-list"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer" data-customer-footer></footer>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/account.js" defer></script>
+</body>
+</html>

@@ -1006,7 +1006,7 @@ async function runChecks() {
       'pending_payment>placed:system', 'pending_payment>cancelled:system',
       'placed>accepted:seller', 'placed>rejected:seller', 'placed>cancelled:customer,admin',
       'accepted>packed:seller', 'accepted>cancelled:admin', 'packed>shipped:seller', 'packed>cancelled:admin',
-      'shipped>delivered:seller,admin',
+      'shipped>out_for_delivery:seller', 'shipped>delivered:seller,admin', 'out_for_delivery>delivered:seller,admin',
     ];
     const actual = MOVES.map((m) => `${m.from}>${m.to}:${m.who.join(',')}`);
     expect(JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort()), `the moves should be exactly CLAUDE.md's, got ${actual.join(' | ')}`);

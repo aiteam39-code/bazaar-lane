@@ -1,16 +1,19 @@
 // seller/orders.js - the seller's own orders, in tabs: New (Accept or Reject with a reason), To pack (Packed, then
-// Shipped with the courier and tracking number), Shipped (Delivered), and Done. Cash on delivery orders also get
+// Shipped with the courier and tracking number), Shipped (Out for delivery, then Delivered), Done, and Returns
+// (Accept or Decline with a reason, then Items received, which makes the refund). Each order has a Money breakdown. Cash on delivery orders also get
 // Mark cash collected. Each order shows the customer's name, phone and address, the products, the totals, the "Ship by" date
 // (in red with the word LATE when it has passed) and any help request, with one reply.
 // The server checks every move again (only this shop's orders, only allowed steps).
 // Refreshes every 5 seconds, but never while someone is typing; a new order shows a toast.
 
-const TAB_WORDS = { new: 'New', to_pack: 'To pack', shipped: 'Shipped', done: 'Done' };
+const TAB_WORDS = { new: 'New', to_pack: 'To pack', shipped: 'Shipped', done: 'Done', returns: 'Returns' };
 const ordersMessage = document.getElementById('message');
 let currentTab = new URLSearchParams(location.search).get('tab') || 'new';
 let newCountSeen = null;
+let returnsShow = 'open'; // the Returns tab shows returns in progress, or finished ones
 
 async function loadOrders() {
+  if (currentTab === 'returns') return loadReturns();
   try {
     const data = await api('GET', '/api/seller/orders?tab=' + encodeURIComponent(currentTab));
     clearLoadProblem(ordersMessage);
@@ -90,6 +93,7 @@ function orderCard(order) {
   if (order.reason) card.append(make('p', 'reason', 'Reason: ' + order.reason));
   if (order.courier) card.append(make('p', 'small', `Sent with ${order.courier}, tracking number ${order.tracking_number}`));
   if (order.help) card.append(helpBox(order));
+  if (!['rejected', 'cancelled'].includes(order.status)) card.append(breakdownBox(`/api/seller/orders/${order.id}/breakdown`));
   card.append(cardMessage(order.id));
   card.append(actionRow(order, card));
   return card;
@@ -109,8 +113,12 @@ function actionRow(order, card) {
   }
   if (order.status === 'accepted') row.append(button('Mark packed', '', () => move(order, 'pack')));
   if (order.status === 'packed') row.append(button('Mark shipped', '', () => askShipping(order, card)));
-  if (order.status === 'shipped') row.append(button('Mark delivered', '', () => move(order, 'deliver')));
-  if (order.payment_method === 'cod' && order.payment_status === 'unpaid' && ['shipped', 'delivered'].includes(order.status)) {
+  if (order.status === 'shipped') {
+    row.append(button('Out for delivery', '', () => move(order, 'out-for-delivery')));
+    row.append(button('Mark delivered', 'secondary', () => move(order, 'deliver')));
+  }
+  if (order.status === 'out_for_delivery') row.append(button('Mark delivered', '', () => move(order, 'deliver')));
+  if (order.payment_method === 'cod' && order.payment_status === 'unpaid' && ['shipped', 'out_for_delivery', 'delivered'].includes(order.status)) {
     row.append(button('Mark cash collected', 'secondary', () => move(order, 'cash-collected')));
   }
   return row;
@@ -208,6 +216,144 @@ function cardMessage(id) {
   const box = make('div', 'message');
   box.dataset.cardMessage = String(id);
   return box;
+}
+
+// ---------- Returns ----------
+
+// The Returns tab: this shop's returns (in progress, or finished), each with its buttons. The other tabs keep their counts.
+async function loadReturns() {
+  try {
+    const [data, orders] = await Promise.all([
+      api('GET', '/api/seller/returns?tab=' + returnsShow),
+      api('GET', '/api/seller/orders?tab=new'),
+    ]);
+    clearLoadProblem(ordersMessage);
+    announceNewOrders(orders.counts.new);
+    if (!dataChanged('seller-orders', { data, counts: orders.counts })) return;
+    showTabs({ ...orders.counts, returns: data.counts.open });
+    const toggle = button(returnsShow === 'open' ? `Show finished returns (${data.counts.done})` : 'Show returns in progress', 'link-button', () => {
+      returnsShow = returnsShow === 'open' ? 'done' : 'open';
+      forgetDrawnData('seller-orders');
+      loadReturns();
+    });
+    document.getElementById('order-list').replaceChildren(toggle, ...data.returns.map(returnCard));
+    document.getElementById('no-orders').classList.toggle('hidden', data.returns.length > 0);
+  } catch (error) {
+    if (goToLoginIfNeeded(error)) return;
+    showLoadProblem(ordersMessage, error);
+  }
+}
+
+// One return: order, customer, its state in words, the items, the reason, the refund and what it means for the
+// shop's balance, and the buttons for its step.
+function returnCard(request) {
+  const card = make('article', 'card order-card');
+  const top = make('div', 'card-top');
+  top.append(make('h2', '', `Return for ${request.code}`), make('span', 'badge status-return-' + request.status, request.words));
+  card.append(top);
+  card.append(make('p', 'small', `${request.customer_name} · asked ${formatDateTime(request.created_at)} · ${request.refund_method === 'cod' ? 'cash on delivery order' : 'paid online'}`));
+  const items = make('ul', 'plain-list');
+  for (const item of request.items) items.append(make('li', '', `${item.quantity} × ${item.name} = ${formatMoney(item.amount)}`));
+  card.append(items);
+  card.append(make('p', 'description', 'Reason: ' + request.reason));
+  card.append(make('p', 'small', `Refund to the customer: ${formatMoney(request.refund_amount)}. From your balance: ${formatMoney(request.shop_gives_back)} `
+    + `(the items ${formatMoney(request.refund_amount)} less the commission ${formatMoney(request.commission_reversed)}, which we give back).`));
+  if (request.decline_reason) card.append(make('p', 'reason', 'You declined: ' + request.decline_reason));
+  if (request.cash_refund_due) card.append(make('p', 'small', 'Waiting for the admin to pay the customer back.'));
+  if (request.refund_failed) card.append(make('p', 'reason', 'The refund did not go through yet. The admin will try again.'));
+  if (request.restocked) card.append(make('p', 'small', 'The items went back in stock.'));
+  card.append(cardMessage('return-' + request.id));
+  const row = make('div', 'actions');
+  if (request.status === 'requested') {
+    row.append(button('Accept return', '', () => returnAction(request, 'accept')));
+    row.append(button('Decline', 'secondary', () => askDeclineReason(request, card)));
+  }
+  if (request.status === 'accepted') {
+    const restockLabel = make('label', 'choice');
+    const restock = make('input');
+    restock.type = 'checkbox';
+    restock.checked = true;
+    restockLabel.append(restock, document.createTextNode(' Put the items back in stock'));
+    row.append(restockLabel, button('Items received', '', () => returnAction(request, 'received', { restock: restock.checked })));
+  }
+  card.append(row);
+  return card;
+}
+
+// Decline: a reason box, then the kit's ConfirmButton.
+function askDeclineReason(request, card) {
+  const form = make('div', 'inline-form');
+  form.dataset.busy = 'yes';
+  const label = make('label', '', 'Why are you declining it? The customer sees this.');
+  const box = make('textarea');
+  box.id = 'decline-' + request.id;
+  label.htmlFor = box.id;
+  box.maxLength = 200;
+  box.rows = 2;
+  const confirm = make('span');
+  mountKit(confirm, IK.ConfirmButton, {
+    label: 'Decline', confirmLabel: 'Decline return?', hint: 'Press again to decline this return',
+    onConfirm: () => returnAction(request, 'decline', { reason: box.value }),
+  });
+  const keep = button('Keep it open', 'link-button', () => { forgetDrawnData('seller-orders'); loadOrders(); });
+  form.append(label, box, confirm, keep);
+  card.append(form);
+  box.focus();
+}
+
+// Sends one return button press to the server, then shows the answer and draws the list again.
+async function returnAction(request, action, details = {}) {
+  try {
+    const answer = await api('POST', `/api/seller/returns/${request.id}/${action}`, details);
+    showMessage(ordersMessage, answer.message, 'ok');
+    forgetDrawnData('seller-orders');
+    await loadOrders();
+  } catch (error) {
+    const box = document.querySelector(`[data-card-message="return-${request.id}"]`);
+    showMessage(box || ordersMessage, error.message, 'error');
+  }
+}
+
+// ---------- Money breakdown ----------
+
+// "Money breakdown": opens to show the order's money step by step (asked from the server when opened).
+function breakdownBox(address) {
+  const details = make('details', 'breakdown-box');
+  details.append(make('summary', '', 'Money breakdown'));
+  const body = make('div', 'breakdown-body');
+  details.append(body);
+  details.addEventListener('toggle', async () => {
+    if (!details.open) return delete details.dataset.busy;
+    details.dataset.busy = 'yes'; // the 5-second refresh waits while it is open
+    try {
+      showBreakdown(body, await api('GET', address));
+    } catch (error) {
+      body.replaceChildren(make('p', 'message error', error.message));
+    }
+  });
+  return details;
+}
+
+// Draws one breakdown: items, shipping, gift wrap, total, commission and how it was worked out, the shop's share,
+// returns and the result.
+function showBreakdown(body, b) {
+  const line = (label, value) => {
+    const row = make('div', 'total-row');
+    row.append(make('span', '', label), make('span', '', value));
+    return row;
+  };
+  const rows = [line('Items', formatMoney(b.items_total)), line('Shipping', formatMoney(b.shipping))];
+  if (b.gift_wrap) rows.push(line('Gift wrap', formatMoney(b.gift_wrap)));
+  rows.push(line('Order total', formatMoney(b.part_total)));
+  rows.push(line(`Commission (${b.commission_bps / 100}%, copied when the order was placed)`, '-' + formatMoney(b.commission)));
+  rows.push(make('p', 'small muted', b.commission_formula));
+  rows.push(line('Your share', formatMoney(b.shop_share)));
+  for (const r of b.returns) {
+    if (r.status === 'refunded') rows.push(line(`Return ${r.id}: items ${formatMoney(r.refund_amount)} less commission given back ${formatMoney(r.commission_reversed)}`, '-' + formatMoney(r.shop_gives_back)));
+  }
+  rows.push(line('You get from this order', formatMoney(b.result.shop_net)));
+  rows.push(make('p', 'small muted', b.words));
+  body.replaceChildren(...rows);
 }
 
 refreshEvery5Seconds(loadOrders);

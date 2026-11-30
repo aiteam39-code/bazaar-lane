@@ -6,7 +6,8 @@
 // change shows up by itself. Right after checkout the order total rolls up once near the top (the kit's one
 // celebration), above the OrderTrackers, so it plays where the customer is looking.
 
-const TRACK_STEPS = ['placed', 'accepted', 'packed', 'shipped', 'delivered'];
+// The customer's 5 steps (Order confirmed, Processing, Dispatched, Out for delivery, Delivered) and the words for each
+// status come from the server (orderStatus.js), in part.tracker and part.status_words.
 let rolledUpOnce = false;
 
 const trackingToken = pagePathPart(2);
@@ -69,7 +70,7 @@ function partBox(part) {
   const shopLink = make('a', '', part.shop_name);
   shopLink.href = '/store/' + encodeURIComponent(part.shop_slug);
   title.append(shopLink);
-  top.append(title, orderStatusBadge(part.status));
+  top.append(title, make('span', 'badge status-' + part.status, part.status_words || part.status));
   box.append(top);
   box.append(make('p', 'payment-words', part.payment_words));
 
@@ -98,14 +99,9 @@ function trackerFor(part) {
   const showEta = part.status !== 'delivered' && part.status !== 'pending_payment';
   slot.classList.toggle('has-eta', showEta);
   if (part.status === 'rejected' || part.status === 'cancelled') return slot;
-  const timeOf = (status) => {
-    const step = part.history.find((h) => h.status === status);
-    return step ? formatDateTime(step.at) : undefined;
-  };
-  const current = Math.max(TRACK_STEPS.indexOf(part.status), 0);
   mountKit(slot, IK.OrderTracker, {
-    steps: TRACK_STEPS.map((status) => ({ label: ORDER_STATUS_WORDS[status], time: timeOf(status) })),
-    current,
+    steps: part.tracker.steps.map((step) => ({ label: step.label, time: step.at ? formatDateTime(step.at) : undefined })),
+    current: Math.max(part.tracker.current, 0),
     eta: showEta ? 'Arriving ' + etaWindow(part) : undefined,
     status: statusSentence(part),
     meta: `${part.items.reduce((sum, item) => sum + item.quantity, 0)} item${part.items.length === 1 && part.items[0].quantity === 1 ? '' : 's'}`,
@@ -124,9 +120,10 @@ function statusSentence(part) {
     accepted: `${part.shop_name} accepted your order.`,
     packed: `${part.shop_name} packed your ${first}.`,
     shipped: `${part.shop_name} shipped your order with ${part.courier}.`,
+    out_for_delivery: `Out for delivery today with ${part.courier}.`,
     delivered: 'Delivered. We hope you like it.',
   };
-  return sentences[part.status] || ORDER_STATUS_WORDS[part.status];
+  return sentences[part.status] || part.status_words;
 }
 
 // "5–8 Dec" (one month) or "30 Nov–3 Dec" (two months): the order date plus the shop's dispatch days and 2 to 5 days
@@ -155,6 +152,7 @@ function partExtras(part, box) {
     box.append(help);
   }
   if (part.can_ask_help) box.append(helpForm(part));
+  if (part.returns) returnExtras(part, box);
   if (typeof reviewExtras === 'function') reviewExtras(part, box);
 }
 
@@ -217,6 +215,79 @@ function reviewForm(item) {
   return form;
 }
 
+// Returns: every return of this part with its state, and while the return window is open, a form to ask for one.
+function returnExtras(part, box) {
+  for (const request of part.returns.requests) box.append(returnStatusBox(request));
+  if (part.returns.can_return) box.append(returnForm(part));
+  else if (part.status === 'delivered' && part.returns.why_not) box.append(make('p', 'small muted', part.returns.why_not));
+}
+
+// One return: what was returned, its state in words, the refund, and the shop's reason when it declined.
+function returnStatusBox(request) {
+  const area = make('div', 'reason return-status');
+  area.append(make('strong', '', `Return: ${request.words}`));
+  const list = make('ul', 'plain-list');
+  for (const item of request.items) list.append(make('li', 'small', `${item.quantity} × ${item.name}: ${formatMoney(item.amount)}`));
+  area.append(list);
+  if (request.status === 'refunded') area.append(make('p', 'small', `Refunded ${formatMoney(request.refund_amount)} on ${formatDateTime(request.refunded_at)}.`));
+  else if (request.status !== 'declined') area.append(make('p', 'small', `Refund when the shop gets the items back: ${formatMoney(request.refund_amount)}.`));
+  if (request.decline_reason) area.append(make('p', 'small', 'The shop said: ' + request.decline_reason));
+  return area;
+}
+
+// "Return items": how many of each item (0 up to what can still be returned) and the reason. Shipping and gift wrap
+// are not refunded; the refund is the item prices paid.
+function returnForm(part) {
+  const details = make('details', 'help-box return-box');
+  details.append(make('summary', '', 'Return items'));
+  details.append(make('p', 'small muted', `Returns are open until ${formatDateTime(part.returns.until)}. You get back the price you paid for the items; shipping and gift wrap are not refunded.`));
+  const pickers = [];
+  for (const item of part.returns.items) {
+    if (item.can_return === 0) continue;
+    const id = `return-${part.id}-${item.order_item_id}`;
+    const label = make('label', '', `${item.name} (${formatMoney(item.unit_price)} each)`);
+    label.htmlFor = id;
+    const select = make('select');
+    select.id = id;
+    for (let n = 0; n <= item.can_return; n += 1) {
+      const option = make('option', '', n === 0 ? 'Keep it' : `Return ${n}`);
+      option.value = String(n);
+      select.append(option);
+    }
+    select.addEventListener('change', () => { details.dataset.busy = 'yes'; });
+    pickers.push({ item, select });
+    const field = make('div', 'field');
+    field.append(label, select);
+    details.append(field);
+  }
+  const reasonLabel = make('label', '', 'Why are you returning it? (up to 500 characters)');
+  const reason = make('textarea');
+  reason.id = 'return-reason-' + part.id;
+  reason.maxLength = 500;
+  reason.rows = 2;
+  reasonLabel.htmlFor = reason.id;
+  reason.addEventListener('input', () => { details.dataset.busy = 'yes'; });
+  const note = make('div', 'message');
+  const send = make('button', 'secondary', 'Ask for a return');
+  send.type = 'button';
+  send.addEventListener('click', async () => {
+    const items = pickers.filter((p) => Number(p.select.value) > 0)
+      .map((p) => ({ order_item_id: p.item.order_item_id, quantity: Number(p.select.value) }));
+    try {
+      const answer = await api('POST', `/api/track/${trackingToken}/parts/${part.id}/returns`, { items, reason: reason.value });
+      delete details.dataset.busy;
+      showMessage(trackMessage, answer.message, 'ok');
+      forgetDrawnData('order');
+      loadOrder();
+    } catch (error) {
+      showMessage(note, error.message, 'error');
+      playCue('error');
+    }
+  });
+  details.append(reasonLabel, reason, note, send);
+  return details;
+}
+
 // "Help with this order": a short form that reaches the shop and the admin.
 function helpForm(part) {
   const details = make('details', 'help-box');
@@ -258,7 +329,7 @@ function historyList(history) {
   const list = make('ol', 'history');
   list.setAttribute('aria-label', 'What happened so far');
   for (const step of history) {
-    list.append(make('li', '', `${ORDER_STATUS_WORDS[step.status] || step.status} - ${formatDateTime(step.at)}`));
+    list.append(make('li', '', `${step.words || step.status} - ${formatDateTime(step.at)}`));
   }
   return list;
 }

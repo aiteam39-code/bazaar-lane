@@ -54,6 +54,10 @@
         <div class="field wide">
           <label class="choice"><input id="giftable" type="checkbox"> Giftable: show it in gift collections and gift searches</label>
         </div>
+        <div class="field wide">
+          <label class="choice"><input id="handmade" type="checkbox"> Handmade: made by hand by you or the makers you work with</label>
+          <div class="hint">Customers see "Handmade (as stated by the shop)" and can filter for it. Tick it only when it is true.</div>
+        </div>
       </div>
       <div id="form-message" class="message" role="alert"></div>
       <div class="actions">
@@ -61,6 +65,29 @@
         <button type="button" id="cancel-edit" class="secondary hidden">Cancel</button>
       </div>
     </form>
+
+    <details id="bulk-box" class="card bulk-box hidden">
+      <summary>Add many products from a CSV file</summary>
+      <ol class="small bulk-steps">
+        <li>Download the template and open it in a spreadsheet app.</li>
+        <li>Delete the two example rows and add one product per row (at most 200). Price in rupees, like 250 or 250.50. Giftable and handmade: yes or no.</li>
+        <li>Save it as CSV, choose it below and check it. Nothing is saved until you choose to import.</li>
+      </ol>
+      <p><a class="button secondary" href="/api/seller/bulk/template" download="bazaar-lane-products-template.csv">Download the template</a></p>
+      <p class="small muted">Category names you can use: <span id="bulk-categories"></span></p>
+      <div class="field">
+        <label for="bulk-file">CSV file</label>
+        <input id="bulk-file" type="file" accept=".csv,text/csv">
+      </div>
+      <button type="button" id="bulk-check" class="secondary">Check the file</button>
+      <div id="bulk-message" class="message" role="status"></div>
+      <div id="bulk-result" class="hidden">
+        <p id="bulk-summary"></p>
+        <div class="table-scroll"><table class="split bulk-table" id="bulk-table"></table></div>
+        <p id="bulk-choice-note" class="small"></p>
+        <div class="actions" id="bulk-actions"></div>
+      </div>
+    </details>
 
     <h2>Your products <span id="product-count" class="muted"></span></h2>
     <div id="product-list" class="grid"></div>

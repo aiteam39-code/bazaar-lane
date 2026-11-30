@@ -212,6 +212,7 @@ const ORDER_STATUS_WORDS = {
   accepted: 'Accepted',
   packed: 'Packed',
   shipped: 'Shipped',
+  out_for_delivery: 'Out for delivery',
   delivered: 'Delivered',
   rejected: 'Rejected',
   cancelled: 'Cancelled',

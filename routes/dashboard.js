@@ -54,7 +54,7 @@ router.get('/api/admin/dashboard', auth.requireRole('admin'), async (req, res) =
     SELECT COALESCE(SUM(items_total + shipping + gift_wrap), 0) AS sales, COALESCE(SUM(commission), 0) AS commission, COUNT(*) AS n
     FROM seller_orders WHERE status = 'delivered' AND ${REACHED('delivered')} >= ?`, today);
   const byStatus = {};
-  for (const status of ['pending_payment', 'placed', 'accepted', 'packed', 'shipped']) {
+  for (const status of ['pending_payment', 'placed', 'accepted', 'packed', 'shipped', 'out_for_delivery']) {
     byStatus[status] = await one('SELECT COUNT(*) AS n FROM seller_orders WHERE status = ?', status);
   }
   for (const status of ['delivered', 'rejected', 'cancelled']) {
@@ -68,6 +68,7 @@ router.get('/api/admin/dashboard', auth.requireRole('admin'), async (req, res) =
   const low = await one('SELECT COUNT(*) AS n FROM products WHERE deleted = 0 AND stock <= low_stock_level');
   const openHelp = await one("SELECT COUNT(*) AS n FROM help_requests WHERE status = 'open'");
   const openReports = await one("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'");
+  const openReturns = await one("SELECT COUNT(*) AS n FROM return_requests WHERE status IN ('requested', 'accepted', 'received')"); // fulfilment team
   let payoutsDue = 0;
   for (const shop of await db.all('SELECT id FROM sellers')) payoutsDue += Math.max(await balanceOf(shop.id), 0);
   const ordersToday = await one(`SELECT COUNT(*) AS n FROM customer_orders WHERE created_at >= ? AND (payment_method = 'cod'
@@ -95,6 +96,7 @@ router.get('/api/admin/dashboard', auth.requireRole('admin'), async (req, res) =
     payouts_due: payoutsDue,
     open_help: openHelp,
     open_reports: openReports,
+    open_returns: openReturns,
     emails_today: emailsToday,
     oldest_wait_minutes: oldest ? waitMinutes : null,
     red: {
@@ -121,6 +123,8 @@ router.get('/api/seller/dashboard', auth.requireSeller('active', 'suspended'), a
   const rating = await db.get('SELECT ROUND(AVG(rating), 1) AS rating, COUNT(*) AS n FROM reviews WHERE seller_id = ? AND hidden = 0', shopId);
   const newOrders = await one("SELECT COUNT(*) AS n FROM seller_orders WHERE seller_id = ? AND status = 'placed'", shopId);
   const toPack = await one("SELECT COUNT(*) AS n FROM seller_orders WHERE seller_id = ? AND status IN ('accepted', 'packed')", shopId);
+  const onTheWay = await one("SELECT COUNT(*) AS n FROM seller_orders WHERE seller_id = ? AND status IN ('shipped', 'out_for_delivery')", shopId);
+  const openReturns = await one("SELECT COUNT(*) AS n FROM return_requests WHERE seller_id = ? AND status IN ('requested', 'accepted', 'received')", shopId);
   const salesToday = await one(`SELECT COALESCE(SUM(items_total + shipping + gift_wrap), 0) AS n FROM seller_orders WHERE seller_id = ? AND status = 'delivered' AND ${REACHED('delivered')} >= ?`, shopId, today);
   const balance = await balanceOf(shopId);
   const lowProducts = await db.all('SELECT name, stock, low_stock_level FROM products WHERE seller_id = ? AND deleted = 0 AND stock <= low_stock_level ORDER BY name', shopId);
@@ -128,6 +132,8 @@ router.get('/api/seller/dashboard', auth.requireSeller('active', 'suspended'), a
   res.json({
     new_orders: newOrders,
     to_pack: toPack,
+    on_the_way: onTheWay,
+    open_returns: openReturns,
     late_orders: late,
     sales_today: salesToday,
     balance,
@@ -169,6 +175,179 @@ async function weeklySales(shopId) {
     bars.push({ label, values });
   }
   return { series, bars };
+}
+
+// ---------- Seller: analytics and the earnings breakdown (vendor team) ----------
+
+const ANALYTICS_PERIODS = [7, 30, 90, 365]; // days the seller can choose; 30 is the default
+
+// Seller: their own shop's analytics for the last 7, 30, 90 or 365 days. Every number is defined on the page:
+//   orders = their parts that reached "placed" in the period (unpaid online orders never reach the shop, so they never count)
+//   cancellation rate = (cancelled + rejected) / orders
+//   return rate = return requests made in the period / parts delivered in the period
+//   best sellers = units in the period's orders that were not cancelled or rejected
+router.get('/api/seller/analytics', auth.requireSeller('active', 'suspended'), async (req, res) => {
+  const shopId = req.shop.id;
+  const days = ANALYTICS_PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const from = new Date(Date.parse(startOfToday()) - (days - 1) * 86400000).toISOString();
+  const parts = await db.all(`
+    SELECT id, status, ${REACHED('placed')} AS placed_at, ${REACHED('delivered')} AS delivered_at
+    FROM seller_orders WHERE seller_id = ? AND ${REACHED('placed')} >= ?`, shopId, from);
+  const count = (statuses) => parts.filter((part) => statuses.includes(part.status)).length;
+  const cancelled = count(['cancelled']);
+  const rejected = count(['rejected']);
+  const deliveredInPeriod = (await db.get(`SELECT COUNT(*) AS n FROM seller_orders WHERE seller_id = ? AND ${REACHED('delivered')} >= ?`, shopId, from)).n;
+  const returns = await returnCounts(shopId, from);
+  res.json({
+    days,
+    from,
+    orders: parts.length,
+    delivered: deliveredInPeriod,
+    cancelled,
+    rejected,
+    cancellation_percent: percent(cancelled + rejected, parts.length),
+    returns,
+    return_percent: returns ? percent(returns.requested, deliveredInPeriod) : null,
+    best_sellers: await bestSellers(shopId, from),
+    orders_over_time: ordersOverTime(parts, days),
+  });
+});
+
+// a / b as a percent with one decimal, or null when b is 0 (no rate can be worked out).
+function percent(a, b) {
+  return b > 0 ? Math.round((a / b) * 1000) / 10 : null;
+}
+
+// The shop's 5 best-selling products in the period: units, orders and sales (items only), from orders that were not
+// cancelled or rejected. The name is the product's name today (a deleted product keeps its name).
+async function bestSellers(shopId, from) {
+  return db.all(`
+    SELECT order_items.product_id, products.name, SUM(order_items.quantity) AS units,
+           COUNT(DISTINCT order_items.seller_order_id) AS orders, SUM(order_items.line_total) AS sales
+    FROM order_items
+    JOIN seller_orders ON seller_orders.id = order_items.seller_order_id
+    JOIN products ON products.id = order_items.product_id
+    WHERE seller_orders.seller_id = ? AND seller_orders.status NOT IN ('pending_payment', 'cancelled', 'rejected')
+      AND ${REACHED('placed')} >= ?
+    GROUP BY order_items.product_id, products.name
+    ORDER BY units DESC, sales DESC, products.name LIMIT 5`, shopId, from);
+}
+
+// Return requests made in the period: all of them, and how many the shop declined. null when returns are not built
+// in this copy of the app (no return_requests table).
+async function returnCounts(shopId, from) {
+  const table = await db.get("SELECT to_regclass('return_requests') IS NOT NULL AS found");
+  if (!table.found) return null;
+  const row = await db.get(`
+    SELECT COUNT(*) AS requested, COALESCE(SUM(CASE WHEN status = 'declined' THEN 1 ELSE 0 END), 0) AS declined,
+           COALESCE(SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END), 0) AS refunded
+    FROM return_requests WHERE seller_id = ? AND created_at >= ?`, shopId, from);
+  return { requested: Number(row.requested), declined: Number(row.declined), refunded: Number(row.refunded) };
+}
+
+// The period's orders in bars: one a day for 7 or 30 days, one a week for 90 days, one a month for 365 days.
+// Each bar splits into orders kept and orders cancelled or rejected.
+function ordersOverTime(parts, days) {
+  const buckets = makeBuckets(days);
+  for (const part of parts) {
+    const at = Date.parse(part.placed_at);
+    const bucket = buckets.find((b) => at >= b.from && at < b.to);
+    if (!bucket) continue;
+    bucket.values[part.status === 'cancelled' || part.status === 'rejected' ? 'stopped' : 'kept'] += 1;
+  }
+  return {
+    unit: days <= 30 ? 'day' : days <= 90 ? 'week' : 'month',
+    series: [{ key: 'kept', label: 'Orders', tone: 1 }, { key: 'stopped', label: 'Cancelled or rejected', tone: 3 }],
+    bars: buckets.map(({ label, values }) => ({ label, values })),
+  };
+}
+
+// The time slots for ordersOverTime, oldest first: { from, to, label, values }.
+function makeBuckets(days) {
+  const today = new Date(startOfToday());
+  const slot = (from, to, label) => ({ from: from.getTime(), to: to.getTime(), label, values: { kept: 0, stopped: 0 } });
+  const short = (date) => date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const buckets = [];
+  if (days <= 30) {
+    for (let back = days - 1; back >= 0; back -= 1) {
+      const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - back);
+      buckets.push(slot(from, new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1), short(from)));
+    }
+  } else if (days <= 90) {
+    for (let back = 12; back >= 0; back -= 1) {
+      const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 - back * 7);
+      buckets.push(slot(from, new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7), short(from)));
+    }
+  } else {
+    for (let back = 11; back >= 0; back -= 1) {
+      const from = new Date(today.getFullYear(), today.getMonth() - back, 1);
+      const label = from.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+      buckets.push(slot(from, new Date(from.getFullYear(), from.getMonth() + 1, 1), label));
+    }
+  }
+  return buckets;
+}
+
+// Seller: their own earnings, broken down. Only delivered orders are booked (the ledger), so:
+//   gross sales = items + shipping + gift wrap of the booked orders
+//   commission = the commission copied into each of those orders
+//   net earnings = gross sales - commission
+//   cash you kept = gross sales of cash-on-delivery orders (you collected it from the customer)
+//   adjustments = other ledger lines, like return reversals
+//   paid out = the payouts the admin recorded
+//   pending settlement = net earnings - cash you kept + adjustments - paid out (= the balance; below 0 means you owe)
+// Each order says "Paid" only when recorded payouts cover it (payouts are matched to the oldest online earnings first).
+router.get('/api/seller/earnings/summary', auth.requireSeller('active', 'suspended', 'pending'), async (req, res) => {
+  const shopId = req.shop.id;
+  const ledger = await db.all(`
+    SELECT ledger.id, ledger.type, ledger.amount, ledger.note, ledger.created_at, ledger.seller_order_id,
+           seller_orders.items_total, seller_orders.shipping, seller_orders.gift_wrap, seller_orders.commission_bps,
+           seller_orders.commission, customer_orders.code, customer_orders.payment_method
+    FROM ledger
+    LEFT JOIN seller_orders ON seller_orders.id = ledger.seller_order_id
+    LEFT JOIN customer_orders ON customer_orders.id = seller_orders.customer_order_id
+    WHERE ledger.seller_id = ? ORDER BY ledger.id`, shopId);
+  const booked = ledger.filter((line) => line.type === 'earning' || line.type === 'commission_owed');
+  const payouts = ledger.filter((line) => line.type === 'payout');
+  const adjustments = ledger.filter((line) => !['earning', 'commission_owed', 'payout'].includes(line.type));
+  const sum = (lines, pick) => lines.reduce((total, line) => total + pick(line), 0);
+  const gross = (line) => line.items_total + line.shipping + line.gift_wrap;
+  const paidOut = sum(payouts, (line) => -line.amount);
+  const totals = {
+    gross_sales: sum(booked, gross),
+    commission: sum(booked, (line) => line.commission),
+    cash_kept: sum(booked.filter((line) => line.type === 'commission_owed'), gross),
+    adjustments: sum(adjustments, (line) => line.amount),
+    paid_out: paidOut,
+    balance: sum(ledger, (line) => line.amount),
+  };
+  totals.net_earnings = totals.gross_sales - totals.commission;
+  res.json({
+    totals,
+    orders: payoutStatus(booked, paidOut).reverse(), // newest first
+    adjustments: adjustments.reverse().map(({ id, type, amount, note, created_at, code }) => ({ id, type, amount, note, created_at, code })),
+    payouts: payouts.reverse().map(({ id, amount, note, created_at }) => ({ id, amount: -amount, note, created_at })),
+  });
+});
+
+// Each booked order with its calculation and its payout status. Online earnings are covered by the recorded payouts
+// oldest first: "paid" (fully covered), "part_paid", or "waiting". Cash-on-delivery orders: "cash" (you kept the
+// cash; the commission comes off your balance).
+function payoutStatus(booked, paidOut) {
+  let left = paidOut;
+  return booked.map((line) => {
+    const row = {
+      part_id: line.seller_order_id, code: line.code, payment_method: line.payment_method, delivered_at: line.created_at,
+      items_total: line.items_total, shipping: line.shipping, gift_wrap: line.gift_wrap, commission_bps: line.commission_bps,
+      commission: line.commission, gross: line.items_total + line.shipping + line.gift_wrap, booked: line.amount,
+    };
+    row.net = row.gross - row.commission;
+    if (line.type === 'commission_owed') return { ...row, payout: 'cash' };
+    if (line.amount <= 0) return { ...row, payout: 'nothing_due' };
+    const covered = Math.max(0, Math.min(line.amount, left));
+    left -= covered;
+    return { ...row, payout: covered === line.amount ? 'paid' : covered > 0 ? 'part_paid' : 'waiting', paid_amount: covered };
+  });
 }
 
 module.exports = router;

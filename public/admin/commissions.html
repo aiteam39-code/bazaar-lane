@@ -22,6 +22,17 @@
         <button type="submit" class="secondary">Save</button>
       </form>
     </section>
+    <section class="card" aria-labelledby="calculator-title">
+      <h2 id="calculator-title">Commission calculator</h2>
+      <p class="muted small">The same rules as real orders: commission = items x rate, rounded to the nearest paisa (exactly half rounds up). Shipping is never charged commission.</p>
+      <form id="calculator" class="form-grid" novalidate>
+        <div class="field"><label for="calc-amount">Items amount in rupees</label><input id="calc-amount" inputmode="decimal" maxlength="10" placeholder="1000"></div>
+        <div class="field"><label for="calc-percent">Rate in percent</label><input id="calc-percent" inputmode="decimal" maxlength="6"></div>
+        <div class="field"><label for="calc-shipping">Shipping in rupees (optional)</label><input id="calc-shipping" inputmode="decimal" maxlength="8" placeholder="0"></div>
+        <div class="field"><button type="submit" class="secondary">Work it out</button></div>
+      </form>
+      <div id="calc-result" role="status" aria-live="polite"></div>
+    </section>
     <section class="card" aria-labelledby="early-title">
       <h2 id="early-title">Early-bird offer</h2>
       <p class="muted small" id="early-state"></p>

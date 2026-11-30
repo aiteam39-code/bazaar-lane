@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { formatMoney } = require('./money');
 const { currentSeason, SEASON_FOLDER } = require('./seasons');
+const { notifySeller } = require('./notifications');
 
 const MARKETPLACE_NAME = process.env.MARKETPLACE_NAME || 'Bazaar Lane';
 const SITE_URL = require('./site-url').siteUrl(); // SITE_URL, else Netlify's URL, else this laptop
@@ -111,6 +112,8 @@ async function sendNewOrderToSeller(sellerOrderId) {
     `Deliver to: ${part.address}`,
     `Please accept or reject it on your Orders page, and send it within ${part.dispatch_days} day${part.dispatch_days === 1 ? '' : 's'}.`,
   ]);
+  await notifySeller(part.seller_id, 'new_order', `New order ${part.code}: ${formatMoney(part.items_total + part.shipping + part.gift_wrap)} from ${part.customer_name}.`,
+    '/seller/orders.html?tab=new');
 }
 
 // To the customer: one shop's part was rejected or cancelled, with the reason and what happens to the money.
@@ -139,6 +142,19 @@ async function sendShipped(sellerOrderId) {
     '',
     (await seasonSentence('shipped', part)) || `${part.shop_name} shipped your part of order ${part.code} with ${part.courier}.`,
     `Order: ${part.code}`,
+    `Courier tracking number: ${part.tracking_number}`,
+    `Your order: ${trackingLink(part.tracking_token)}`,
+  ]);
+}
+
+// To the customer: a part is out for delivery today.
+async function sendOutForDelivery(sellerOrderId) {
+  const part = await loadPart(sellerOrderId);
+  await sendEmail(part.customer_email, `Order ${part.code}: your part from ${part.shop_name} is out for delivery`, [
+    `Hello ${part.customer_name},`,
+    '',
+    `Your part of order ${part.code} from ${part.shop_name} is out for delivery with ${part.courier}.`,
+    part.payment_method === 'cod' ? `Please keep ${formatMoney(part.items_total + part.shipping + part.gift_wrap)} ready to pay on delivery.` : null,
     `Courier tracking number: ${part.tracking_number}`,
     `Your order: ${trackingLink(part.tracking_token)}`,
   ]);
@@ -208,6 +224,86 @@ async function sendPayoutRecorded(sellerId, amount, note) {
     note ? `Reference: ${note}` : null,
     `See your earnings: ${SITE_URL}/seller/earnings.html`,
   ]);
+  await notifySeller(sellerId, 'payout', `Payout of ${formatMoney(amount)} recorded${note ? ' (' + note + ')' : ''}.`, '/seller/earnings.html');
+}
+
+// ---------- Returns (routes/returns.js) ----------
+
+// One return request with its part, shop, customer and items, for the emails below.
+async function loadReturn(returnId) {
+  const request = await db.get('SELECT * FROM return_requests WHERE id = ?', returnId);
+  const part = await loadPart(request.seller_order_id);
+  const items = await db.all(`
+    SELECT order_items.name, return_items.quantity, return_items.amount FROM return_items
+    JOIN order_items ON order_items.id = return_items.order_item_id WHERE return_items.return_request_id = ? ORDER BY return_items.id`, returnId);
+  return { request, part, items };
+}
+
+// The lines that list the returned items and the refund.
+function returnLines({ request, items }) {
+  return [
+    ...items.map((item) => `  ${item.quantity} x ${item.name}: ${formatMoney(item.amount)}`),
+    `  Refund for these items: ${formatMoney(request.refund_amount)} (shipping and gift wrap are not refunded)`,
+  ];
+}
+
+// To the customer and the shop: a return was asked for. The shop also gets a notification.
+async function sendReturnRequested(returnId) {
+  const data = await loadReturn(returnId);
+  const { request, part } = data;
+  await sendEmail(part.customer_email, `Order ${part.code}: your return request to ${part.shop_name}`, [
+    `Hello ${part.customer_name},`,
+    '',
+    `We sent your return request for order ${part.code} to ${part.shop_name}. The shop will accept or decline it.`,
+    ...returnLines(data),
+    `Reason: ${request.reason}`,
+    `Follow it here: ${trackingLink(part.tracking_token)}`,
+  ]);
+  const to = await sellerEmail(part.seller_id);
+  if (to) {
+    await sendEmail(to, `Return request for order ${part.code}`, [
+      `${part.customer_name} asked to return items from order ${part.code}:`,
+      ...returnLines(data),
+      `Reason: ${request.reason}`,
+      `Accept or decline it on your Orders page, Returns tab: ${SITE_URL}/seller/orders.html?tab=returns`,
+    ]);
+  }
+  await notifySeller(part.seller_id, 'return_request', `Return request for order ${part.code}: ${formatMoney(request.refund_amount)}.`,
+    '/seller/orders.html?tab=returns');
+}
+
+// To the customer: the shop accepted the return (send the items back) or declined it (with the reason).
+async function sendReturnDecision(returnId) {
+  const data = await loadReturn(returnId);
+  const { request, part } = data;
+  const accepted = request.status === 'accepted';
+  await sendEmail(part.customer_email, `Order ${part.code}: ${part.shop_name} ${accepted ? 'accepted' : 'declined'} your return`, [
+    `Hello ${part.customer_name},`,
+    '',
+    accepted
+      ? `${part.shop_name} accepted your return for order ${part.code}. Please send the items back to the shop. Once the shop has them, we refund you.`
+      : `${part.shop_name} declined your return for order ${part.code}.`,
+    accepted ? null : `Reason: ${request.decline_reason}`,
+    accepted ? null : 'If you do not agree, use "Help with this order" on your order page and our team will look at it.',
+    ...returnLines(data),
+    `Your order: ${trackingLink(part.tracking_token)}`,
+  ]);
+}
+
+// To the customer: the refund for a return was made (online) or is on its way (cash on delivery, paid by the platform).
+async function sendReturnRefund(returnId, paid) {
+  const data = await loadReturn(returnId);
+  const { request, part } = data;
+  await sendEmail(part.customer_email, `Order ${part.code}: refund of ${formatMoney(request.refund_amount)} for your return`, [
+    `Hello ${part.customer_name},`,
+    '',
+    paid
+      ? `We refunded ${formatMoney(request.refund_amount)} for the items you returned to ${part.shop_name} (order ${part.code}).`
+      : `${part.shop_name} has the items back. We will pay you ${formatMoney(request.refund_amount)} for them and email you when it is done.`,
+    paid && request.refund_method === 'online' ? 'It goes back to the way you paid. Banks can take a few working days to show it.' : null,
+    ...returnLines(data),
+    `Your order: ${trackingLink(part.tracking_token)}`,
+  ]);
 }
 
 // To a customer who used "Find my orders": every tracking link for that email address.
@@ -227,7 +323,11 @@ module.exports = {
   sendNewOrderToSeller,
   sendPartStopped,
   sendShipped,
+  sendOutForDelivery,
   sendDelivered,
+  sendReturnRequested,
+  sendReturnDecision,
+  sendReturnRefund,
   sendRefunded,
   sendPaymentFailed,
   sendShopDecision,

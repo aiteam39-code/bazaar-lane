@@ -326,6 +326,16 @@ function shopCard(shop) {
   return card;
 }
 
+// ---------- Picked for you ----------
+
+// "Picked for you" (or "Popular and new" for a new visitor) just after New from makers (picked-for-you.js, loaded now).
+function loadPickedForYou() {
+  const script = document.createElement('script');
+  script.src = '/picked-for-you.js';
+  script.addEventListener('load', () => showPickedForYou({ afterId: 'new-section', limit: 8, skipNewOnly: true }));
+  document.head.append(script);
+}
+
 // ---------- Start ----------
 
 // The home page's one GET /api/home, shared: the season's script reads the same answer (window.homeData).
@@ -344,6 +354,7 @@ async function loadHome() {
 if (window.homeData) {
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll, { passive: true });
+  loadPickedForYou();
   Promise.all([loadHome(), loadNewProducts(), loadMoreRows(), loadShops()]).then(loadWhileNear).catch((error) => {
     showMessage(document.getElementById('message'), error.message, 'error');
   });

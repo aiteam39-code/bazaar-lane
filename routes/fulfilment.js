@@ -8,7 +8,9 @@ const express = require('express');
 const { db, nowIso } = require('../db');
 const { formatMoney } = require('../money');
 const auth = require('../auth');
-const { changeStatus } = require('../orderStatus');
+const { changeStatus, customerWords, customerTracker } = require('../orderStatus');
+const { notifySeller } = require('../notifications');
+const { returnsForCustomer } = require('./returns');
 const mail = require('../mail');
 const payments = require('../payments');
 const { bookDelivery } = require('./commissions');
@@ -40,7 +42,7 @@ router.post('/api/find-my-orders', async (req, res) => {
 const SELLER_TABS = {
   new: ['placed'],
   to_pack: ['accepted', 'packed'],
-  shipped: ['shipped'],
+  shipped: ['shipped', 'out_for_delivery'],
   done: ['delivered', 'rejected', 'cancelled'],
 };
 
@@ -64,7 +66,7 @@ router.get('/api/seller/orders', auth.requireSeller('active', 'suspended', 'pend
 });
 
 // Seller: one button on one of their OWN orders. accept, reject (reason), pack, ship (courier and tracking number),
-// deliver, or cash-collected (cash on delivery, once shipped or delivered).
+// out-for-delivery, deliver, or cash-collected (cash on delivery, once shipped or delivered).
 router.post('/api/seller/orders/:id/:action', auth.requireSeller('active', 'suspended'), async (req, res) => {
   const body = req.body || {};
   const who = { role: 'seller', sellerId: req.shop.id };
@@ -72,7 +74,7 @@ router.post('/api/seller/orders/:id/:action', auth.requireSeller('active', 'susp
   const action = req.params.action;
   if (action === 'cash-collected') return res.json(await cashCollected(id, req.shop.id));
   if (action === 'help-reply') return res.json(await replyToHelp(id, req.shop.id, body.reply));
-  const moves = { accept: 'accepted', reject: 'rejected', pack: 'packed', ship: 'shipped', deliver: 'delivered' };
+  const moves = { accept: 'accepted', reject: 'rejected', pack: 'packed', ship: 'shipped', 'out-for-delivery': 'out_for_delivery', deliver: 'delivered' };
   if (!Object.hasOwn(moves, action)) throw new HttpError(404, 'That action does not exist.');
   const part = await changeStatus(id, moves[action], who, { reason: body.reason, courier: body.courier, tracking_number: body.tracking_number });
   const extra = await afterStatusChange(part);
@@ -87,13 +89,15 @@ router.post('/api/admin/orders/:id/cancel', auth.requireRole('admin'), async (re
   if (!reason) throw new HttpError(400, 'Please give a reason to cancel this part (at most 200 characters).');
   const part = await changeStatus(auth.readId(req.params.id), 'cancelled', { role: 'admin' }, { reason });
   const extra = await afterStatusChange(part);
+  await require('../audit').logAudit(req, 'order.cancel', `order ${await codeOf(part)}, part ${part.id}`, { reason, refund: extra.trim() || undefined });
   res.json({ ok: true, status: part.status, message: `Order ${await codeOf(part)}: this part is cancelled.${extra}` });
 });
 
-// Admin: mark a shipped part delivered.
+// Admin: mark a shipped (or out for delivery) part delivered.
 router.post('/api/admin/orders/:id/deliver', auth.requireRole('admin'), async (req, res) => {
   const part = await changeStatus(auth.readId(req.params.id), 'delivered', { role: 'admin' });
   await afterStatusChange(part);
+  await require('../audit').logAudit(req, 'order.deliver', `order ${await codeOf(part)}, part ${part.id}`);
   res.json({ ok: true, status: part.status, message: `Order ${await codeOf(part)}: this part is delivered.` });
 });
 
@@ -112,6 +116,7 @@ router.post('/api/track/:token/parts/:partId/help', async (req, res) => {
     if (err.code === 'UNIQUE_VIOLATION') throw new HttpError(409, 'There is already an open help request for this part. The shop and the admin will answer it.');
     throw err;
   }
+  await notifySeller(part.seller_id, 'help_request', `Help request on order ${order.code}: ${message.slice(0, 120)}`, '/seller/orders.html');
   res.status(201).json({ ok: true, message: 'Your help request was sent to the shop and to us. You will see the answer on this page.' });
 });
 
@@ -147,6 +152,7 @@ router.post('/api/admin/help/:id/resolve', auth.requireRole('admin'), async (req
   const done = await db.run("UPDATE help_requests SET status = 'resolved', resolution = ?, resolved_at = ? WHERE id = ? AND status = 'open'",
     resolution, nowIso(), request.id);
   if (done.changes !== 1) throw new HttpError(409, 'This help request just changed. Please look again.');
+  await require('../audit').logAudit(req, 'help.resolve', `help request ${request.id}, part ${request.seller_order_id}`, { resolution, cancelled: body.cancel === true, refund: extra.trim() || undefined });
   res.json({ ok: true, message: 'The help request is resolved. The customer sees the outcome.' + extra });
 });
 
@@ -156,6 +162,7 @@ router.post('/api/admin/help/:id/resolve', auth.requireRole('admin'), async (req
 // refund if it was paid online. Returns words to add to the answer.
 async function afterStatusChange(part) {
   if (part.status === 'shipped') await mail.sendShipped(part.id);
+  if (part.status === 'out_for_delivery') await mail.sendOutForDelivery(part.id);
   if (part.status === 'delivered') {
     await mail.sendDelivered(part.id);
     await bookDelivery(part.id); // the ledger: booked exactly once
@@ -177,7 +184,7 @@ async function cashCollected(sellerOrderId, sellerId) {
   if (!part) throw new HttpError(404, 'That order does not exist.');
   if (part.seller_id !== sellerId) throw new HttpError(403, 'This order belongs to another shop.');
   if (part.payment_method !== 'cod') throw new HttpError(400, 'This order was paid online, so there is no cash to collect.');
-  if (!['shipped', 'delivered'].includes(part.status)) throw new HttpError(400, 'Cash is collected on delivery, so first ship the order.');
+  if (!['shipped', 'out_for_delivery', 'delivered'].includes(part.status)) throw new HttpError(400, 'Cash is collected on delivery, so first ship the order.');
   if (part.payment_status === 'paid') throw new HttpError(400, 'The cash for this order is already marked collected.');
   await db.run("UPDATE seller_orders SET payment_status = 'paid', updated_at = ? WHERE id = ? AND payment_status = 'unpaid'", nowIso(), part.id);
   return { ok: true, message: `Cash for order ${part.code} is marked collected.` };
@@ -223,6 +230,8 @@ async function sellerTabCounts(sellerId) {
     counts[tab] = (await db.get(`SELECT COUNT(*) AS n FROM seller_orders WHERE seller_id = ? AND status IN (${statuses.map(() => '?').join(', ')})`,
       sellerId, ...statuses)).n;
   }
+  // Returns in progress (the Returns tab, routes/returns.js).
+  counts.returns = (await db.get("SELECT COUNT(*) AS n FROM return_requests WHERE seller_id = ? AND status IN ('requested', 'accepted', 'received')", sellerId)).n;
   return counts;
 }
 
@@ -241,7 +250,7 @@ async function codeOf(part) {
 
 // The word for a status in an answer.
 function statusWords(status) {
-  return { accepted: 'accepted', rejected: 'rejected', packed: 'packed', shipped: 'shipped', delivered: 'delivered', cancelled: 'cancelled' }[status] || status;
+  return { accepted: 'accepted', rejected: 'rejected', packed: 'packed', shipped: 'shipped', out_for_delivery: 'out for delivery', delivered: 'delivered', cancelled: 'cancelled' }[status] || status;
 }
 
 // One order for its tracking page: the code, how it is paid, the totals, and each shop's part with its products,
@@ -340,6 +349,9 @@ async function trackingView(order) {
       shop_name: part.shop_name,
       shop_slug: part.shop_slug,
       status: part.status,
+      status_words: customerWords(part.status), // the customer's words: Order confirmed, Processing, Dispatched ...
+      tracker: customerTracker(part.status, await historyOf(part.id)), // the 5 customer steps with their times
+      returns: await returnsForCustomer(part), // returns after delivery (routes/returns.js)
       reason: part.reason,
       courier: part.courier,
       tracking_number: part.tracking_number,
@@ -349,7 +361,7 @@ async function trackingView(order) {
       gift_wrap: part.gift_wrap,
       gift_message: part.gift_message,
       total: part.items_total + part.shipping + part.gift_wrap,
-      history: (await historyOf(part.id)).map(({ status, at }) => ({ status, at })),
+      history: (await historyOf(part.id)).map(({ status, at }) => ({ status, at, words: customerWords(status) })),
       can_cancel: part.status === 'placed',
       payment_status: part.payment_status,
       payment_words: paymentWords(order.payment_method, part),

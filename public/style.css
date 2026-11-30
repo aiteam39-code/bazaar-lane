@@ -911,3 +911,126 @@ main.sell-main { max-width: 1000px; }
 .extra-photo { display: grid; gap: var(--space-2); justify-items: start; }
 .detail-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--space-2); margin-bottom: var(--space-2); align-items: center; }
 @media (max-width: 520px) { .detail-row { grid-template-columns: 1fr; padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); } }
+
+/* Accounts team: the header's Sign in / Account link (inside Menu on a phone), the account page and its wishlist. */
+.shop-bar .header-links .account-link { display: none; }
+@media (min-width: 900px) { .shop-bar .header-links .account-link { display: inline-flex; } }
+.account-section { margin-top: var(--space-6); }
+.account-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.account-parts { list-style: none; padding: 0; margin: var(--space-2) 0 var(--space-3); display: grid; gap: var(--space-2); }
+.account-parts p { margin: 0; }
+.account-part-shop { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.my-order .card-top h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.saved-address { white-space: pre-line; }
+.wishlist-list { display: grid; gap: var(--space-3); }
+.wishlist-item { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+.wishlist-photo { width: 80px; height: 100px; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-sunk); }
+.wishlist-text p { margin: var(--space-1) 0 0; }
+.wishlist-name { font: var(--text-type-label); overflow-wrap: anywhere; }
+.wishlist-buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@media (min-width: 640px) {
+  .wishlist-item { grid-template-columns: 80px minmax(0, 1fr) auto; }
+  .wishlist-buttons { grid-column: auto; flex-direction: column; }
+}
+.checkout-account-note { margin: 0 0 var(--space-3); }
+
+/* Gift box team: the Gift boxes page (/gift-boxes) and the admin's Gift boxes page. Tokens only. */
+.giftbox-intro { max-width: 70ch; }
+.giftbox-list { display: grid; gap: var(--space-4); }
+@media (min-width: 900px) { .giftbox-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.giftbox { min-width: 0; }
+.giftbox h3 { margin-top: 0; }
+.giftbox-items, .giftbox-picks, .giftbox-parts { list-style: none; padding: 0; margin: var(--space-3) 0; display: grid; gap: var(--space-3); }
+.giftbox-picks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.giftbox-item, .giftbox-pick { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+.giftbox-photo { width: 64px; height: 80px; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-sunk); display: block; }
+.giftbox-item-words { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.giftbox-item-words button { align-self: flex-start; }
+.giftbox-item-name { font: var(--text-type-label); color: var(--ink); }
+.giftbox-price { font-variant-numeric: tabular-nums; }
+.giftbox-item.is-unavailable .giftbox-photo { opacity: 0.5; }
+.giftbox-item.is-unavailable .giftbox-price { text-decoration: line-through; color: var(--ink-muted); }
+.giftbox-skip { color: var(--ink); background: var(--surface-sunk); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); }
+.giftbox-totals { border-top: 1px solid var(--line); padding-top: var(--space-2); margin-bottom: var(--space-3); }
+.giftbox-part { display: flex; flex-direction: column; gap: 0; }
+.giftbox-part-shop { font: var(--text-type-label); }
+.giftbox-parts { gap: var(--space-2); }
+.giftbox-build { margin-top: var(--space-6); }
+.giftbox-search-row { display: flex; gap: var(--space-2); }
+.giftbox-search-row input { flex: 1; min-width: 0; }
+.giftbox-admin-fields { margin-bottom: var(--space-2); }
+.giftbox-admin-items { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-2); }
+.giftbox-admin-items li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.giftbox-admin-item-words { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.giftbox-admin-find { margin-top: var(--space-3); }
+
+/* Discovery team: filter tick boxes, Meet the maker, /makers, Find by photo and Picked for you. */
+.filter-ticks { grid-column: 1 / -1; border: 0; padding: 0; margin: 0 0 var(--space-2); display: grid; gap: var(--space-1); }
+.filter-ticks legend { font: var(--text-type-caption); padding: 0; margin-bottom: var(--space-1); }
+.filter-ticks .choice { font: var(--text-type-body); display: flex; gap: var(--space-2); align-items: center; min-height: 32px; }
+.meet-maker { margin-top: var(--space-3); }
+.meet-maker h3 { font: var(--text-type-caption); color: var(--ink-muted); margin: var(--space-3) 0 var(--space-1); }
+.meet-maker .description { margin: 0; overflow-wrap: anywhere; }
+.maker-filters { margin: var(--space-3) 0; }
+.maker-state { margin-top: var(--space-5); }
+.maker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+a.card.maker-card { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-3); color: var(--ink); text-decoration: none; align-items: start; }
+.maker-card:hover h3 { text-decoration: underline; }
+.maker-card h3 { margin: 0 0 var(--space-1); }
+.maker-card .description { margin: var(--space-1) 0; overflow-wrap: anywhere; }
+.maker-photo { width: 96px; height: 120px; object-fit: cover; border-radius: var(--radius-sm); background: var(--canvas); }
+.maker-words { min-width: 0; }
+.photo-pick { display: grid; gap: var(--space-3); justify-items: start; margin: var(--space-3) 0; }
+.photo-pick .field { width: 100%; }
+.photo-pick input[type="file"] { max-width: 100%; }
+.photo-preview { width: 160px; height: 160px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--line); }
+.words-form { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.words-form input { flex: 1 1 200px; min-width: 0; }
+.picked-section { margin-top: var(--space-5); }
+
+/* ---------- Admin team: filter bars, data tables, sort buttons, definitions (audit log, vendors, customers) ---------- */
+.filter-bar { display: grid; grid-template-columns: 1fr; gap: 0 var(--space-3); align-items: end; margin: var(--space-3) 0; }
+@media (min-width: 720px) { .filter-bar { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } }
+.filter-bar .field { min-width: 0; }
+.filter-buttons { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.data-table { margin-bottom: var(--space-3); }
+.data-table td { white-space: normal; vertical-align: top; min-width: 90px; }
+.data-table .audit-details { min-width: 200px; overflow-wrap: anywhere; }
+.sort-button { background: none; color: var(--ink); padding: 0; min-height: 44px; border-radius: var(--radius-sm); font: var(--text-type-label); text-align: left; }
+.sort-button:hover { background: none; box-shadow: none; text-decoration: underline; }
+.sort-words { color: var(--ink-muted); font: var(--text-type-caption); }
+.definitions dt { font: var(--text-type-label); margin-top: var(--space-2); }
+.definitions dd { margin: 0 0 var(--space-1); color: var(--ink-muted); }
+.calc-lines dd { color: var(--ink); font-variant-numeric: tabular-nums; }
+.customer-row { border-top: 1px solid var(--line); padding: var(--space-3) 0; }
+.customer-row h3 { margin: 0; }
+.breakdown { margin: var(--space-2) 0; }
+.breakdown th { font-weight: 400; color: var(--ink-muted); }
+
+/* ---------- Vendor tools (vendor team): stock history, bulk upload, analytics, the earnings breakdown ---------- */
+.bulk-box > summary, .analytics-terms > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font: var(--text-type-label); }
+.bulk-box[open] > summary { margin-bottom: var(--space-2); }
+.bulk-steps { padding-left: var(--space-5); }
+.bulk-table td, .stock-history-table td, .calculation-row td { vertical-align: top; white-space: normal; }
+.bulk-table td:last-child { min-width: 220px; }
+.bulk-table .plain-list { margin: var(--space-1) 0 0; }
+.stock-history { margin-top: var(--space-2); }
+.stock-history-panel { margin-top: var(--space-2); }
+.stock-history-table caption { text-align: left; padding-bottom: var(--space-1); }
+td.number, th.number { font-variant-numeric: tabular-nums; }
+.analytics { margin-top: var(--space-4); }
+.analytics-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-2); }
+.analytics-head h2 { margin: 0; }
+.analytics-period { margin: 0; min-width: 160px; }
+.analytics-chart { margin-top: var(--space-4); }
+.calculation-row td { background: var(--surface-sunk); }
+.calculation { margin: 0; }
+.maker-settings-title { margin-top: var(--space-5); }
+
+/* ---------- Fulfilment team: notifications, money breakdown, returns (2026-11-30) ---------- */
+.notification-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+.notification.unread { border-left: 3px solid var(--line-strong); }
+.breakdown-box, .return-box { margin-top: var(--space-3); }
+.breakdown-box summary { cursor: pointer; font: var(--text-type-label); min-height: 44px; display: flex; align-items: center; }
+.breakdown-body { display: grid; gap: var(--space-1); }
+.return-status { margin-top: var(--space-3); }

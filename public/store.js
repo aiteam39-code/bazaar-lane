@@ -30,12 +30,39 @@ async function loadShop() {
 function showShop(shop) {
   document.getElementById('shop-name').textContent = shop.shop_name;
   document.getElementById('crumb-name').textContent = shop.shop_name;
-  document.getElementById('shop-city').textContent = shop.city ? 'Made in ' + shop.city : '';
+  showMadeIn(shop);
   document.getElementById('shop-rating').replaceChildren(ratingLine(shop.rating, shop.review_count));
   document.getElementById('shop-description').textContent = shop.description;
   const facts = [shippingText(shop), dispatchText(shop.dispatch_days), returnsText(shop.return_days)];
   document.getElementById('shop-facts').replaceChildren(...facts.map((fact) => make('li', '', fact)));
+  showMeetTheMaker(shop);
   document.getElementById('shop').classList.remove('hidden');
+}
+
+// "Made in Jaipur, Rajasthan", the city a link to the other makers there (/makers/jaipur).
+function showMadeIn(shop) {
+  const line = document.getElementById('shop-city');
+  if (!shop.city) return line.replaceChildren(shop.state ? 'Made in ' + shop.state : '');
+  const city = make('a', '', shop.city);
+  city.href = '/makers/' + slugOf(shop.city);
+  city.title = 'More makers in ' + shop.city;
+  line.replaceChildren('Made in ', city, shop.state ? ', ' + shop.state : '');
+}
+
+// "Meet the maker": the shop's story and how its things are made, in the shop's own words (shown only when written).
+function showMeetTheMaker(shop) {
+  const story = (shop.story || '').trim();
+  const how = (shop.how_made || '').trim();
+  document.getElementById('maker-story').textContent = story;
+  document.getElementById('maker-how').textContent = how;
+  document.getElementById('maker-story-block').classList.toggle('hidden', !story);
+  document.getElementById('maker-how-block').classList.toggle('hidden', !how);
+  document.getElementById('meet-maker').classList.toggle('hidden', !story && !how);
+}
+
+// A place name in an address: "Navi Mumbai" -> "navi-mumbai" (the same rule as the server's slugify).
+function slugOf(name) {
+  return name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
 }
 
 // "Ships within 2 days".

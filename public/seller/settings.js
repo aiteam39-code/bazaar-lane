@@ -12,7 +12,7 @@ const payoutMessage = document.getElementById('payout-message');
 async function loadSettings() {
   try {
     const data = await api('GET', '/api/seller/shop');
-    fillForm(data.shop, data.return_choices);
+    fillForm(data.shop, data.return_choices, data.states || []);
     fillPayoutForm(data.payout);
     const canChange = data.shop.status === 'active' || data.shop.status === 'pending';
     settingsForm.querySelectorAll('input, textarea, select, button').forEach((field) => { field.disabled = !canChange; });
@@ -64,7 +64,7 @@ payoutForm.addEventListener('submit', async (event) => {
 });
 
 // Puts the saved values in the form (money as rupees).
-function fillForm(shop, returnChoices) {
+function fillForm(shop, returnChoices, states) {
   document.getElementById('shop-name').value = shop.shop_name;
   document.getElementById('shop-address').textContent = '/store/' + shop.slug;
   document.getElementById('city').value = shop.city;
@@ -74,6 +74,11 @@ function fillForm(shop, returnChoices) {
   document.getElementById('gift-wrap').value = paiseToRupeesText(shop.gift_wrap_price);
   fillChoices('dispatch-days', [1, 2, 3, 4, 5, 6, 7].map((d) => [d, `${d} day${d === 1 ? '' : 's'}`]), shop.dispatch_days);
   fillChoices('return-days', returnChoices.map((d) => [d, d === 0 ? 'No returns' : `Within ${d} days of delivery`]), shop.return_days);
+  // The maker's profile ("Meet the maker" on the shop page).
+  fillChoices('state', [['', 'Choose your state'], ...states.map((name) => [name, name])], shop.state || '');
+  document.getElementById('maker-since').value = shop.maker_since ? String(shop.maker_since) : '';
+  document.getElementById('story').value = shop.story || '';
+  document.getElementById('how-made').value = shop.how_made || '';
 }
 
 function fillChoices(id, choices, chosen) {
@@ -98,6 +103,10 @@ settingsForm.addEventListener('submit', async (event) => {
       gift_wrap_price: document.getElementById('gift-wrap').value,
       dispatch_days: document.getElementById('dispatch-days').value,
       return_days: document.getElementById('return-days').value,
+      state: document.getElementById('state').value,
+      maker_since: document.getElementById('maker-since').value,
+      story: document.getElementById('story').value,
+      how_made: document.getElementById('how-made').value,
     });
     showMessage(formMessage, answer.message, 'ok');
   } catch (error) {

@@ -1,13 +1,20 @@
 // listing.js - one reusable product list with filters, used by search, by every category's "See all as a list" and
-// by the shop pages' lists. The filters (price from and to, shop, city, rating, sort) live in the page address, so a
-// search can be shared, and the server decides what can be bought.
+// by the shop pages' lists. The filters (price from and to, shop, state, city, rating, handmade, new arrivals, sold out
+// too, sort) live in the page address, so a search can be shared, and the server decides what can be bought.
+// They combine: every ticked filter must be true. "Clear filters" goes back to none.
 
 const LIST_PAGE_SIZE = 24; // skeletons while loading: enough to fill the first screens, so the grid does not jump
 const SORT_CHOICES = [
   ['name', 'A to Z'], ['newest', 'Newest'], ['price_asc', 'Price, low to high'], ['price_desc', 'Price, high to low'],
   ['top_rated', 'Top rated'],
 ];
-const FILTER_KEYS = ['search', 'price_min', 'price_max', 'shop', 'city', 'rating', 'sort', 'giftable'];
+const FILTER_KEYS = ['search', 'price_min', 'price_max', 'shop', 'state', 'city', 'rating', 'sort', 'giftable', 'handmade', 'new', 'availability'];
+// The tick boxes: [name in the address, its value when ticked, words].
+const TICK_FILTERS = [
+  ['handmade', '1', 'Handmade (as stated by the shop)'],
+  ['new', '1', 'New arrivals (last 14 days)'],
+  ['availability', 'all', 'Include sold out'],
+];
 
 // The filters in the page address now. ?q= is read as the search too (/search?q=pickle).
 function filtersFromAddress() {
@@ -50,17 +57,28 @@ async function buildFilterForm(host, fixed = {}) {
   if (!('shop' in fixed)) {
     form.append(filterField('Shop', choiceBox('shop', filters.shop, [['', 'Every shop'], ...shops.map((s) => [s.slug, s.shop_name])])));
   }
+  const states = [...new Set(shops.map((shop) => shop.state).filter(Boolean))].sort();
   const cities = [...new Set(shops.map((shop) => shop.city).filter(Boolean))].sort();
-  if (!('shop' in fixed)) form.append(filterField('City', choiceBox('city', filters.city, [['', 'Every city'], ...cities.map((c) => [c, c])])));
+  if (!('shop' in fixed)) {
+    form.append(
+      filterField('State', choiceBox('state', filters.state, [['', 'Every state'], ...states.map((s) => [s, s])])),
+      filterField('City', choiceBox('city', filters.city, [['', 'Every city'], ...cities.map((c) => [c, c])])),
+    );
+  }
   form.append(
     filterField('Rating', choiceBox('rating', filters.rating, [['', 'Any rating'], ['4', '4 stars and up'], ['3', '3 stars and up']])),
     filterField('Sort by', choiceBox('sort', filters.sort || (hasSearch ? 'relevance' : 'name'), sortChoices(hasSearch))),
   );
+  const ticks = make('fieldset', 'filter-ticks');
+  ticks.append(make('legend', '', 'Show'), ...TICK_FILTERS.map(([name, value, words]) => tickBox(name, value, words, filters[name] === value)));
+  form.append(ticks);
   const buttons = make('div', 'filter-buttons');
   const apply = make('button', 'secondary', 'Show results');
   apply.type = 'submit';
-  const clear = make('a', 'link-button', 'Clear filters');
+  const chosen = FILTER_KEYS.filter((key) => key !== 'search' && key !== 'sort' && filters[key]).length;
+  const clear = make('a', 'link-button', chosen ? `Clear filters (${chosen})` : 'Clear filters');
   clear.href = location.pathname + (fixed.search !== undefined ? '?search=' + encodeURIComponent(fixed.search) : '');
+  if (chosen) clear.setAttribute('aria-label', `Clear ${chosen} filter${chosen === 1 ? '' : 's'}`);
   buttons.append(apply, clear);
   form.append(buttons);
   // Empty fields are left out of the address, so it stays short and easy to share.
@@ -68,6 +86,19 @@ async function buildFilterForm(host, fixed = {}) {
     form.querySelectorAll('input, select').forEach((field) => { if (!field.value) field.disabled = true; });
   });
   host.replaceChildren(form);
+}
+
+// One tick box with its words (sent as name=value only when ticked).
+function tickBox(name, value, words, ticked) {
+  const label = make('label', 'choice');
+  const box = make('input');
+  box.type = 'checkbox';
+  box.id = 'filter-' + name;
+  box.name = name;
+  box.value = value;
+  box.checked = ticked;
+  label.append(box, document.createTextNode(' ' + words));
+  return label;
 }
 
 // A hidden form field, so a value stays in the address when the form is sent.
@@ -123,9 +154,11 @@ async function loadProductList(grid, fixed = {}, countLine = null) {
   const data = await api('GET', '/api/products?' + query.toString());
   grid.replaceChildren(...data.products.map(productCard));
   if (countLine) {
-    countLine.textContent = data.products.length === 0
+    const total = Number.isInteger(data.total) ? data.total : data.products.length;
+    countLine.textContent = total === 0
       ? 'No products match. Try fewer filters.'
-      : `${data.products.length}${data.more ? '+' : ''} product${data.products.length === 1 ? '' : 's'}`;
+      : `${total} product${total === 1 ? '' : 's'} match${total === 1 ? 'es' : ''}`
+        + (total > data.products.length ? `, showing the first ${data.products.length}` : '');
   }
   return data;
 }

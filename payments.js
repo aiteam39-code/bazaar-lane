@@ -2,6 +2,7 @@
 //   createPayment(customerOrderId) -> starts a payment and says where the customer pays
 //   verifyPayment(result)          -> checks the provider's signature on the SERVER, then marks the order paid
 //   refund(sellerOrderId)          -> gives back exactly one shop's part of a paid order, once
+//   refundReturn(returnId)         -> gives back the items of one return (a part of a delivered part), once
 // Two providers:
 //   FakePay (the default, when no Razorpay keys are set): a pretend payment page built into the app, so everything works
 //     offline. Its result is signed with a secret that only the server knows (kept in the settings table, never sent).
@@ -213,7 +214,7 @@ async function refund(sellerOrderId) {
   try {
     refundId = await db.tx(async () => {
       await db.lock('refund_payment', payment.id);
-      const alreadyRefunded = (await db.get('SELECT COALESCE(SUM(amount), 0) AS n FROM refunds WHERE payment_id = ?', payment.id)).n;
+      const alreadyRefunded = await refundedSoFar(payment.id);
       if (amount > payment.amount - alreadyRefunded) throw new HttpError(400, 'The refund would be bigger than what is left of the payment.');
       return Number((await db.run('INSERT INTO refunds (payment_id, seller_order_id, amount, provider_ref, created_at) VALUES (?, ?, ?, NULL, ?)',
         payment.id, part.id, amount, nowIso())).lastInsertRowid);
@@ -231,6 +232,54 @@ async function refund(sellerOrderId) {
     throw new HttpError(502, 'Refund failed, try again.');
   }
   await mail.sendRefunded(part.id, amount);
+  return { amount };
+}
+
+// Everything refunded from one payment so far: cancelled or rejected parts (refunds) and returns (return_refunds).
+async function refundedSoFar(paymentId) {
+  const parts = (await db.get('SELECT COALESCE(SUM(amount), 0) AS n FROM refunds WHERE payment_id = ?', paymentId)).n;
+  const returns = (await db.get('SELECT COALESCE(SUM(amount), 0) AS n FROM return_refunds WHERE payment_id = ?', paymentId)).n;
+  return parts + returns;
+}
+
+// ---------- 4. Refund a return ----------
+
+// Refunds the items of one return of an online-paid order through the provider: exactly the return's refund_amount,
+// once (return_refunds.return_request_id is UNIQUE, claimed before the provider is asked). It is never bigger than what
+// is left of the payment, and the returns of one part together are never bigger than that part's items total.
+// Only for a return the shop has received. Returns { amount }; the caller (routes/returns.js) books the ledger.
+async function refundReturn(returnId) {
+  const request = await db.get('SELECT * FROM return_requests WHERE id = ?', returnId);
+  if (!request) throw new HttpError(404, 'That return does not exist.');
+  if (request.refund_method !== 'online') throw new HttpError(400, 'This order was paid in cash: the admin pays this refund and marks it paid.');
+  if (request.status === 'refunded') throw new HttpError(400, 'This return was already refunded.');
+  if (request.status !== 'received') throw new HttpError(400, 'A return is refunded once the shop has received the items.');
+  const part = await db.get('SELECT * FROM seller_orders WHERE id = ?', request.seller_order_id);
+  const payment = await db.get("SELECT * FROM payments WHERE customer_order_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 1",
+    part.customer_order_id);
+  if (!payment) throw new HttpError(400, 'No paid payment was found for this order.');
+  const amount = request.refund_amount;
+  let refundId;
+  try {
+    refundId = await db.tx(async () => {
+      await db.lock('refund_payment', payment.id);
+      if (amount > payment.amount - await refundedSoFar(payment.id)) throw new HttpError(400, 'The refund would be bigger than what is left of the payment.');
+      const partReturns = (await db.get('SELECT COALESCE(SUM(amount), 0) AS n FROM return_refunds WHERE seller_order_id = ?', part.id)).n;
+      if (amount > part.items_total - partReturns) throw new HttpError(400, 'The refund would be bigger than what was paid for these items.');
+      return Number((await db.run(`INSERT INTO return_refunds (return_request_id, seller_order_id, payment_id, method, amount, status, created_at)
+        VALUES (?, ?, ?, 'online', ?, 'due', ?)`, request.id, part.id, payment.id, amount, nowIso())).lastInsertRowid);
+    });
+  } catch (err) {
+    if (err.code === 'UNIQUE_VIOLATION') throw new HttpError(400, 'This return was already refunded.');
+    throw err;
+  }
+  try {
+    const providerRef = await providerRefund(payment, amount);
+    await db.run("UPDATE return_refunds SET status = 'paid', provider_ref = ?, paid_at = ? WHERE id = ?", providerRef, nowIso(), refundId);
+  } catch (err) {
+    await db.run('DELETE FROM return_refunds WHERE id = ?', refundId); // the return stays received; the admin can try again
+    throw new HttpError(502, 'Refund failed, try again.');
+  }
   return { amount };
 }
 
@@ -317,6 +366,8 @@ module.exports = {
   verifyPayment,
   refund,
   refundIfPaid,
+  refundReturn,
+  refundedSoFar,
   cancelExpiredPayments,
   fakePaymentInfo,
   fakeProviderResult,

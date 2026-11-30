@@ -16,6 +16,7 @@ const { HttpError } = auth;
 const MOST_RESULTS = 100;   // search and category lists show at most this many products
 const FEW_LEFT = 5;         // "Only 3 left" shows at this stock or below (it is true: it is the real stock)
 const SORTS = ['relevance', 'newest', 'price_asc', 'price_desc', 'top_rated', 'name'];
+const NEW_ARRIVAL_DAYS = 14; // "New arrivals": added in the last 14 days
 
 // "A customer may see this product." A product with 0 stock still shows on its shop and its own page, marked Sold out,
 // but never in search or category lists, because it cannot be bought.
@@ -30,10 +31,10 @@ const RATING_FIELDS = `
 // phone, nothing about hiding.
 const CUSTOMER_FIELDS = `
   products.id, products.name, products.description, NULLIF(products.photo, '') AS photo, products.price, products.created_at, products.giftable,
-  products.size_label, sellers.dispatch_days,
+  products.size_label, products.handmade, sellers.dispatch_days,
   products.stock = 0 AS sold_out, CASE WHEN products.stock BETWEEN 1 AND ${FEW_LEFT} THEN products.stock END AS few_left,
   products.category_id, categories.name AS category_name,
-  sellers.shop_name, sellers.slug AS shop_slug, sellers.city, ${RATING_FIELDS}`;
+  sellers.shop_name, sellers.slug AS shop_slug, sellers.city, sellers.state, ${RATING_FIELDS}`;
 
 const FROM_PRODUCTS = `
   FROM products
@@ -48,7 +49,7 @@ router.get('/api/info', (req, res) => {
 // Home page and filters: only shops that are open (active), with their city and rating.
 router.get('/api/shops', async (req, res) => {
   const shops = await db.all(`
-    SELECT shop_name, slug, description, city, shipping_fee, free_shipping_over, dispatch_days, return_days,
+    SELECT shop_name, slug, description, city, state, shipping_fee, free_shipping_over, dispatch_days, return_days,
       (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS rating,
       (SELECT COUNT(*) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS review_count
     FROM sellers
@@ -82,13 +83,19 @@ router.get('/api/categories', async (req, res) => {
 
 // Search and category lists: only products that can be bought right now (in stock, on sale, from an open shop).
 // Filters (all optional, all kept in the page address): search (or q), category (id or slug), price_min and price_max
-// (rupees), shop (its slug), city, rating (at least this many stars), sort (relevance, newest, price_asc, price_desc,
-// top_rated, name), limit (1 to 100). With search words the default sort is relevance (searchWords.js): the best
-// matches first; without them it is A to Z. At most 100 products; "more" says if there were more.
+// (rupees), shop (its slug), city, state, rating (at least this many stars), handmade=1 (the shop says it is made by
+// hand), new=1 (added in the last 14 days), availability=all (sold-out products too, shown last; the usual is in stock
+// only), sort (relevance, newest, price_asc, price_desc, top_rated, name), limit (1 to 100). Filters combine (AND).
+// With search words the default sort is relevance (searchWords.js): the best matches first; without them it is A to Z.
+// At most 100 products; "total" is how many match in all and "more" says if there were more than were sent.
 router.get('/api/products', async (req, res) => {
   const filters = await readFilters(req.query);
-  const where = [`${CUSTOMER_CAN_SEE}`, 'products.stock > 0'];
+  const where = [`${CUSTOMER_CAN_SEE}`];
   const values = [];
+  if (!filters.includeSoldOut) where.push('products.stock > 0');
+  if (filters.handmade) where.push('products.handmade = 1');
+  if (filters.newArrivals) { where.push('products.created_at >= ?'); values.push(daysAgoIso(NEW_ARRIVAL_DAYS)); }
+  if (filters.state) { where.push('search_text(sellers.state) = ?'); values.push(filters.state.toLowerCase()); }
   if (filters.giftable) where.push('products.giftable = 1');
   if (filters.category) { where.push('products.category_id = ?'); values.push(filters.category.id); }
   if (filters.priceMin !== null) { where.push('products.price >= ?'); values.push(filters.priceMin); }
@@ -107,16 +114,25 @@ router.get('/api/products', async (req, res) => {
     top_rated: 'rating DESC NULLS LAST, review_count DESC, products.name COLLATE NOCASE', // unrated products last
     name: 'products.name COLLATE NOCASE',
   }[filters.sort];
-  const sql = `SELECT ${CUSTOMER_FIELDS} ${FROM_PRODUCTS} WHERE ${where.join(' AND ')} ORDER BY ${order}`;
+  const soldOutLast = filters.includeSoldOut ? 'products.stock = 0, ' : '';
+  const sql = `SELECT ${CUSTOMER_FIELDS} ${FROM_PRODUCTS} WHERE ${where.join(' AND ')} ORDER BY ${soldOutLast}${order}`;
   // With search words every product that passes the filters is read, then searchWords.js keeps the ones that match.
-  const rows = filters.search
-    ? rankProducts(filters.search, await db.all(sql, ...values), filters.sort !== 'relevance')
-    : await db.all(`${sql} LIMIT ?`, ...values, filters.limit + 1);
+  let rows;
+  let total;
+  if (filters.search) {
+    rows = rankProducts(filters.search, await db.all(sql, ...values), filters.sort !== 'relevance');
+    if (filters.includeSoldOut) rows = [...rows.filter((row) => row.sold_out !== 1), ...rows.filter((row) => row.sold_out === 1)];
+    total = rows.length;
+  } else {
+    rows = await db.all(`${sql} LIMIT ?`, ...values, filters.limit + 1);
+    total = Number((await db.get(`SELECT COUNT(*) AS count ${FROM_PRODUCTS} WHERE ${where.join(' AND ')}`, ...values)).count);
+  }
   res.json({
     search: filters.search,
     category: filters.category,
     filters: { ...filters, category: filters.category ? filters.category.id : null },
     products: rows.slice(0, filters.limit).map(customerProduct),
+    total,
     more: rows.length > filters.limit,
   });
 });
@@ -296,11 +312,20 @@ async function readFilters(query) {
     priceMax: rupeesFilter(query.price_max, 'Price to'),
     shop: text(query.shop).slice(0, 60) || null,
     city: auth.cleanSearch(query.city) || null,
+    state: auth.cleanSearch(query.state) || null,
+    handmade: text(query.handmade) === '1',
+    newArrivals: text(query.new) === '1',
+    includeSoldOut: text(query.availability) === 'all',
     rating,
     sort,
     limit,
     giftable: text(query.giftable) === '1',
   };
+}
+
+// The time n days ago, as ISO text the database compares with created_at.
+function daysAgoIso(days) {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
 // The ?category= filter: empty means every category; anything else must be a real category, by id or slug (404 if not).
@@ -325,7 +350,7 @@ async function findCategory(idOrSlug) {
 // An open shop by its slug, or undefined.
 async function findOpenShop(slug) {
   return db.get(`
-    SELECT id, shop_name, slug, description, city, shipping_fee, free_shipping_over, dispatch_days, return_days,
+    SELECT id, shop_name, slug, description, city, state, story, how_made, shipping_fee, free_shipping_over, dispatch_days, return_days,
       (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS rating,
       (SELECT COUNT(*) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS review_count
     FROM sellers WHERE slug = ? AND status = 'active'`, String(slug));
@@ -450,3 +475,5 @@ function customerProduct(row) {
 
 module.exports = router;
 module.exports.productAddress = productAddress;
+// For routes/discover.js (recommendations, find by photo, makers): the same customer rules and fields.
+Object.assign(module.exports, { CUSTOMER_CAN_SEE, CUSTOMER_FIELDS, FROM_PRODUCTS, customerProduct, daysAgoIso, NEW_ARRIVAL_DAYS });

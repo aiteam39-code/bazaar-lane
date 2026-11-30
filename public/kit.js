@@ -128,9 +128,10 @@ function bagQuantityOf(productId) {
   return line ? line.quantity : 0;
 }
 
-// ---------- The wishlist (saved in this browser only) ----------
+// ---------- The wishlist (kept in this browser; for a signed-in customer also saved to their account) ----------
 
 const WISHLIST_KEY = 'bazaarWishlist';
+const SIGNED_IN_KEY = 'bazaarSignedIn'; // '1' after a customer signed in here: only a hint, the server always decides
 
 // The saved product numbers in this browser's wishlist (broken values are left out).
 function readWishlist() {
@@ -142,15 +143,93 @@ function readWishlist() {
   }
 }
 
-// Saves or forgets one product in the wishlist.
-function setWishlisted(productId, saved) {
-  const list = readWishlist().filter((id) => id !== productId);
-  if (saved) list.push(productId);
+// Replaces this browser's copy of the wishlist.
+function writeWishlist(list) {
   try {
     localStorage.setItem(WISHLIST_KEY, JSON.stringify(list));
   } catch (e) {
     // Saving is blocked: the heart still works on this page.
   }
+}
+
+// Saves or forgets one product in the wishlist. A signed-in customer's account is told too (if the session has
+// ended, this browser keeps it and it joins the account at the next sign-in).
+function setWishlisted(productId, saved) {
+  const list = readWishlist().filter((id) => id !== productId);
+  if (saved) list.push(productId);
+  writeWishlist(list);
+  if (customerSignedInHint()) api(saved ? 'PUT' : 'DELETE', '/api/account/wishlist/' + productId).catch(() => {});
+}
+
+// True when a customer signed in on this browser (and has not logged out).
+function customerSignedInHint() {
+  try {
+    return localStorage.getItem(SIGNED_IN_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
+// Remembers (or forgets) that a customer is signed in on this browser.
+function setSignedInHint(signedIn) {
+  try {
+    if (signedIn) localStorage.setItem(SIGNED_IN_KEY, '1');
+    else localStorage.removeItem(SIGNED_IN_KEY);
+  } catch (e) {
+    // storage switched off: the header then just shows "Sign in"
+  }
+}
+
+// Right after a customer signs in or creates an account: the products saved here as a guest join the account's
+// wishlist, and the account's whole list becomes this browser's copy.
+async function mergeWishlistIntoAccount() {
+  setSignedInHint(true);
+  const answer = await api('POST', '/api/account/wishlist/merge', { product_ids: readWishlist() });
+  writeWishlist(answer.product_ids);
+}
+
+// After a customer logs out: this browser forgets the account's wishlist and the sign-in hint (a shared computer
+// keeps nothing of theirs).
+function forgetAccountOnThisBrowser() {
+  setSignedInHint(false);
+  writeWishlist([]);
+}
+
+// Asks the server once per page whether a customer is signed in (only when one signed in here before, so guests
+// never wait for it). { signed_in, first_name }.
+let accountStatusAnswer = null;
+function accountStatus() {
+  if (!accountStatusAnswer) {
+    accountStatusAnswer = customerSignedInHint()
+      ? api('GET', '/api/account/status').catch(() => ({ signed_in: false, unknown: true }))
+      : Promise.resolve({ signed_in: false });
+  }
+  return accountStatusAnswer;
+}
+
+// On every customer page: a signed-in customer's wishlist is fetched from the account (so it matches on every
+// device); when the session has ended, the hint is dropped and the list stays here as a guest list.
+async function syncAccountWishlist() {
+  const status = await accountStatus();
+  if (status.unknown) return; // the server could not be reached: try again on the next page
+  if (!status.signed_in) return setSignedInHint(false);
+  try {
+    writeWishlist((await api('GET', '/api/account/wishlist')).product_ids);
+  } catch (e) {
+    // keep this browser's copy
+  }
+}
+
+// The header's account link: "Sign in" for a guest, "Account" once a customer is signed in.
+function accountLink(className) {
+  const link = make('a', className, 'Sign in');
+  link.href = '/login.html';
+  accountStatus().then((status) => {
+    if (!status.signed_in) return;
+    link.textContent = 'Account';
+    link.href = '/account';
+  });
+  return link;
 }
 
 // ---------- Product cards ----------
@@ -289,7 +368,7 @@ function buildCustomerHeader(host) {
   sell.href = '/sell';
   const orders = make('a', 'orders-link', 'My orders');
   orders.href = '/orders.html';
-  nav.append(menu, sell, orders, sideMenuButton());
+  nav.append(menu, sell, orders, accountLink('account-link'), sideMenuButton());
 
   bar.append(brandBox, search, nav, right);
   host.replaceChildren(bar);
@@ -497,7 +576,7 @@ const FOOTER_SHOP_CATEGORIES = 5;                 // the biggest categories in t
 // The footer of every customer page: four columns (Shop, Sell, Help, Company), then the support email and the year.
 function buildCustomerFooter(host) {
   const columns = make('div', 'footer-columns');
-  const shop = footerColumn('Shop', [['My orders', '/orders.html']]);
+  const shop = footerColumn('Shop', [['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['My orders', '/orders.html']]);
   columns.append(
     shop,
     footerColumn('Sell', [['Sell on ' + siteName(), '/sell'], ['Seller guidelines', '/seller-guidelines'], ['Seller log in', '/login.html']]),
@@ -580,13 +659,16 @@ function openSideMenu(button) {
   const close = make('button', 'side-close', 'Close');
   close.type = 'button';
   const shopList = make('ul', 'side-links');
-  for (const [text, address] of [['My orders', '/orders.html'], ['Sell on ' + siteName(), '/sell']]) {
+  for (const [text, address] of [['My orders', '/orders.html'], ['Gift boxes', '/gift-boxes'], ['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['Sell on ' + siteName(), '/sell']]) {
     const item = make('li');
     const link = make('a', '', text);
     link.href = address;
     item.append(link);
     shopList.append(item);
   }
+  const accountItem = make('li');
+  accountItem.append(accountLink(''));
+  shopList.prepend(accountItem);
   const categoryList = make('ul', 'side-links');
   headerFacts().then((facts) => categoryList.replaceChildren(...categoryLinks(facts.categories || [], false))).catch(() => {});
   const list = make('ul', 'side-links');
@@ -619,6 +701,7 @@ function openSideMenu(button) {
 document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('[data-customer-header]').forEach(buildCustomerHeader);
   document.querySelectorAll('[data-customer-footer]').forEach(buildCustomerFooter);
+  if (document.querySelector('[data-customer-header]')) syncAccountWishlist();
 });
 window.addEventListener('storage', (event) => {
   if (event.key === CART_KEY) drawBagCount();
@@ -630,13 +713,15 @@ const STAFF_LINKS = {
   seller: [
     ['Home', '/seller/'], ['Orders', '/seller/orders.html'], ['Products', '/seller/products.html'],
     ['Reviews', '/seller/reviews.html'], ['Earnings', '/seller/earnings.html'], ['Shop settings', '/seller/settings.html'],
+    ['Notifications', '/seller/notifications.html'],
   ],
   admin: [
     ['Home', '/admin/'], ['Shops', '/admin/shops.html'], ['Products', '/admin/products.html'], ['Orders', '/admin/orders.html'],
     ['Payments', '/admin/payments.html'], ['Commissions', '/admin/commissions.html'], ['Payouts', '/admin/payouts.html'],
-    ['Help requests', '/admin/help.html'], ['Reviews', '/admin/reviews.html'], ['Reports', '/admin/reports.html'],
+    ['Returns and complaints', '/admin/returns.html'], ['Help requests', '/admin/help.html'], ['Reviews', '/admin/reviews.html'], ['Reports', '/admin/reports.html'],
     ['Messages', '/admin/messages.html'], ['Outbox', '/admin/outbox.html'], ['Seasons', '/admin/seasons.html'],
-    ['Promo cards', '/admin/promo-cards.html'],
+    ['Promo cards', '/admin/promo-cards.html'], ['Gift boxes', '/admin/gift-boxes.html'], ['Photo index', '/admin/photo-index.html'],
+    ['Vendors', '/admin/vendors.html'], ['Customers', '/admin/customers.html'], ['Audit log', '/admin/audit.html'], // admin team
   ],
 };
 
@@ -662,6 +747,21 @@ function buildStaffHeader(host) {
   logout.dataset.logout = '';
   bar.append(brand, tag, nav, logout);
   host.replaceChildren(bar);
+  if (role === 'seller') watchSellerNotifications();
+}
+
+// The seller's unread notifications as a badge on Notifications (fulfilment team): asked now and every 15 seconds while
+// the page is visible. A problem (for example while logged out) simply leaves the badge as it was.
+function watchSellerNotifications() {
+  const update = () => {
+    if (document.hidden) return;
+    api('GET', '/api/seller/notifications/count')
+      .then((data) => setNavBadge('/seller/notifications.html', data.unread, 'unread notifications'))
+      .catch(() => {});
+  };
+  update();
+  setInterval(update, 15000);
+  document.addEventListener('visibilitychange', update);
 }
 
 // A small count badge on a staff link, like Orders (3); 0 removes it. The words say what it counts.

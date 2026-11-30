@@ -5,8 +5,16 @@
 //   online -> earning = items + shipping - commission (+, the platform owes the seller)
 //   cash on delivery -> commission owed = -commission (the seller already holds the cash)
 // Rejected and cancelled orders book nothing. A payout is - (the seller was paid). Balance = the sum of the ledger.
+// A return (routes/returns.js), once its money went back to the customer, books a return reversal, once per return:
+//   R = the returned items at the prices copied into the order (shipping and gift wrap are not returned)
+//   C = the commission on R at the part's copied rate (half up), never more than the part's commission not yet reversed
+//   return_reversal = -(R - C): the seller gives back their share of those items, and the platform gives back its
+//   commission C on them. Together that is exactly R, the customer's refund. The same for online and cash on delivery:
+//   online, the platform refunded R and had owed the seller R - C for those items; cash, the seller kept the cash, the
+//   platform pays the customer R, so the seller owes R - C.
 const express = require('express');
 const { db, nowIso } = require('../db');
+const { formatMoney, formatRate } = require('../money');
 const auth = require('../auth');
 const mail = require('../mail');
 const { commissionRateWithReason } = require('./checkout');
@@ -37,6 +45,23 @@ async function bookDelivery(sellerOrderId) {
     await db.lock('payout', part.seller_id);
     await db.run('INSERT OR IGNORE INTO ledger (seller_id, seller_order_id, type, amount, note, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       part.seller_id, part.id, type, amount, note, nowIso());
+  });
+}
+
+// Books the reversal of one refunded return, once (the unique index on ledger.return_request_id stops a second one).
+async function bookReturnReversal(returnId) {
+  const request = await db.get(`
+    SELECT return_requests.*, customer_orders.code FROM return_requests
+    JOIN seller_orders ON seller_orders.id = return_requests.seller_order_id
+    JOIN customer_orders ON customer_orders.id = seller_orders.customer_order_id
+    WHERE return_requests.id = ?`, returnId);
+  if (!request || request.status !== 'refunded') return;
+  const amount = -(request.refund_amount - request.commission_reversed);
+  const note = `${request.code}: return ${request.id}, items ${request.refund_amount} - commission given back ${request.commission_reversed} (paise)`;
+  await db.tx(async () => {
+    await db.lock('payout', request.seller_id);
+    await db.run(`INSERT OR IGNORE INTO ledger (seller_id, seller_order_id, type, amount, note, created_at, return_request_id)
+      VALUES (?, ?, 'return_reversal', ?, ?, ?, ?)`, request.seller_id, request.seller_order_id, amount, note, nowIso(), request.id);
   });
 }
 
@@ -94,6 +119,7 @@ router.get('/api/admin/commissions', auth.requireRole('admin'), async (req, res)
 router.put('/api/admin/commissions/default', auth.requireRole('admin'), async (req, res) => {
   const bps = readPercent((req.body || {}).percent, false);
   await db.run("UPDATE settings SET value = ? WHERE key = 'default_commission_bps'", String(bps));
+  await require('../audit').logAudit(req, 'commission.default', 'default rate', { bps });
   res.json({ ok: true, message: `The default rate is now ${bps / 100}%. Old orders keep their rate.` });
 });
 
@@ -102,6 +128,7 @@ router.put('/api/admin/commissions/category/:id', auth.requireRole('admin'), asy
   const bps = readPercent((req.body || {}).percent, true);
   const done = await db.run('UPDATE categories SET commission_bps = ? WHERE id = ?', bps, auth.readId(req.params.id));
   if (done.changes !== 1) throw new HttpError(404, 'That category does not exist.');
+  await require('../audit').logAudit(req, 'commission.category', 'category ' + req.params.id, { bps });
   res.json({ ok: true, message: bps === null ? 'This category now uses the default rate.' : `This category's rate is now ${bps / 100}%.` });
 });
 
@@ -117,6 +144,7 @@ router.post('/api/admin/categories', auth.requireRole('admin'), async (req, res)
     if (err.code === 'UNIQUE_VIOLATION') throw new HttpError(409, 'There is already a category with this name.');
     throw err;
   }
+  await require('../audit').logAudit(req, 'category.add', name, { bps });
   res.status(201).json({ ok: true, message: `${name} was added.` });
 });
 
@@ -125,6 +153,7 @@ router.put('/api/admin/commissions/shop/:id', auth.requireRole('admin'), async (
   const bps = readPercent((req.body || {}).percent, true);
   const done = await db.run('UPDATE sellers SET commission_bps = ? WHERE id = ?', bps, auth.readId(req.params.id));
   if (done.changes !== 1) throw new HttpError(404, 'That shop does not exist.');
+  await require('../audit').logAudit(req, 'commission.shop', 'shop ' + req.params.id, { bps });
   res.json({ ok: true, message: bps === null ? 'This shop has no own rate now.' : `This shop's own rate is now ${bps / 100}%.` });
 });
 
@@ -140,6 +169,7 @@ router.put('/api/admin/commissions/early-bird', auth.requireRole('admin'), async
     await save(String(bps), 'early_bird_bps');
     await save(String(days), 'early_bird_days');
   });
+  await require('../audit').logAudit(req, 'commission.early_bird', 'early-bird offer', { slots, bps, days });
   res.json({ ok: true, message: slots === 0 ? 'The early-bird offer is off.' : `Early bird: the first ${slots} shops approved pay ${bps / 100}% for ${days} days.` });
 });
 
@@ -180,6 +210,7 @@ router.post('/api/admin/payouts', auth.requireRole('admin'), async (req, res) =>
     await db.run("INSERT INTO ledger (seller_id, seller_order_id, type, amount, note, created_at) VALUES (?, NULL, 'payout', ?, ?, ?)",
       shop.id, -amount, note, nowIso());
   });
+  await require('../audit').logAudit(req, 'payout.record', `shop ${shop.id} (${shop.shop_name})`, { amount, note });
   await mail.sendPayoutRecorded(shop.id, amount, note);
   res.status(201).json({ ok: true, balance: await balanceOf(shop.id), message: `Payout recorded for ${shop.shop_name}.` });
 });
@@ -194,6 +225,95 @@ function readPercent(value, emptyAllowed) {
   return bps;
 }
 
+// ---------- One order's money, step by step (seller and admin) ----------
+
+// Seller: the money breakdown of one of their OWN shop's parts (another shop's gets 403).
+router.get('/api/seller/orders/:id/breakdown', auth.requireSeller('active', 'suspended'), async (req, res) => {
+  const part = await findPartRow(req.params.id);
+  if (part.seller_id !== req.shop.id) throw new HttpError(403, 'This order belongs to another shop.');
+  res.json(await orderBreakdown(part.id));
+});
+
+// Admin: the money breakdown of one shop's part.
+router.get('/api/admin/parts/:id/breakdown', auth.requireRole('admin'), async (req, res) => {
+  res.json(await orderBreakdown((await findPartRow(req.params.id)).id));
+});
+
+// Admin: the money breakdown of a whole customer order (by its id): every part and the platform's totals.
+router.get('/api/admin/orders/:id/breakdown', auth.requireRole('admin'), async (req, res) => {
+  const id = auth.readId(req.params.id);
+  const order = id && id <= 2147483647 ? await db.get('SELECT * FROM customer_orders WHERE id = ?', id) : null;
+  if (!order) throw new HttpError(404, 'That order does not exist.');
+  const parts = [];
+  for (const row of await db.all('SELECT id FROM seller_orders WHERE customer_order_id = ? ORDER BY id', order.id)) {
+    parts.push(await orderBreakdown(row.id));
+  }
+  const sum = (key) => parts.reduce((total, part) => total + part.result[key], 0);
+  res.json({
+    code: order.code, payment_method: order.payment_method, grand_total: order.grand_total, parts,
+    totals: { platform_revenue: sum('platform_revenue'), shops_net: sum('shop_net'), refunded_to_customer: sum('refunded_to_customer') },
+  });
+});
+
+// One part's seller_orders row, or 404.
+async function findPartRow(idText) {
+  const id = auth.readId(idText);
+  const part = id && id <= 2147483647 ? await db.get('SELECT id, seller_id FROM seller_orders WHERE id = ?', id) : null;
+  if (!part) throw new HttpError(404, 'That order does not exist.');
+  return part;
+}
+
+// Everything about one part's money, from the values copied into the order when it was placed:
+//   items, shipping, gift wrap, the part's total; the rate and the commission (items x rate / 10000, half up);
+//   what the shop gets (total - commission); refunds (a cancelled or rejected part's refund, and each return's refund
+//   with the commission given back); the ledger lines; and the result:
+//     platform_revenue = commission - commission given back on refunded returns (0 for a cancelled or rejected part)
+//     shop_net = part total - commission - (R - C) of each refunded return (0 for a cancelled or rejected part)
+//     refunded_to_customer = the cancel refund + every paid return refund
+// Used by the seller's Orders and Earnings pages and the admin's order pages.
+async function orderBreakdown(sellerOrderId) {
+  const part = await db.get(`
+    SELECT seller_orders.*, sellers.shop_name, customer_orders.code, customer_orders.payment_method
+    FROM seller_orders JOIN sellers ON sellers.id = seller_orders.seller_id
+    JOIN customer_orders ON customer_orders.id = seller_orders.customer_order_id WHERE seller_orders.id = ?`, sellerOrderId);
+  const items = await db.all('SELECT name, unit_price, quantity, line_total FROM order_items WHERE seller_order_id = ? ORDER BY id', part.id);
+  const partTotal = part.items_total + part.shipping + part.gift_wrap;
+  const cancelRefund = await db.get('SELECT amount, created_at FROM refunds WHERE seller_order_id = ?', part.id);
+  const returns = (await db.all(`
+    SELECT return_requests.id, return_requests.status, return_requests.refund_amount, return_requests.commission_reversed,
+           return_requests.refund_method, return_refunds.status AS refund_status
+    FROM return_requests LEFT JOIN return_refunds ON return_refunds.return_request_id = return_requests.id
+    WHERE return_requests.seller_order_id = ? ORDER BY return_requests.id`, part.id))
+    .map((r) => ({ ...r, shop_gives_back: r.refund_amount - r.commission_reversed }));
+  const refunded = returns.filter((r) => r.status === 'refunded');
+  const ledger = await db.all('SELECT type, amount, note, created_at FROM ledger WHERE seller_order_id = ? ORDER BY id', part.id);
+  const stopped = part.status === 'rejected' || part.status === 'cancelled';
+  const commissionBack = refunded.reduce((sum, r) => sum + r.commission_reversed, 0);
+  const shopGivesBack = refunded.reduce((sum, r) => sum + r.shop_gives_back, 0);
+  return {
+    part_id: part.id, code: part.code, shop_name: part.shop_name, status: part.status, payment_method: part.payment_method,
+    payment_status: part.payment_status,
+    items, items_total: part.items_total, shipping: part.shipping, gift_wrap: part.gift_wrap, part_total: partTotal,
+    commission_bps: part.commission_bps, commission: part.commission,
+    commission_formula: `${formatMoney(part.items_total)} x ${formatRate(part.commission_bps)} = ${formatMoney(part.commission)} (commission is on the items only, rounded to the nearest paisa)`,
+    shop_share: partTotal - part.commission,
+    cancel_refund: cancelRefund ? cancelRefund.amount : null,
+    returns,
+    ledger,
+    result: {
+      platform_revenue: stopped ? 0 : part.commission - commissionBack,
+      shop_net: stopped ? 0 : partTotal - part.commission - shopGivesBack,
+      refunded_to_customer: (cancelRefund ? cancelRefund.amount : 0)
+        + returns.filter((r) => r.refund_status === 'paid').reduce((sum, r) => sum + r.refund_amount, 0),
+    },
+    words: part.payment_method === 'cod'
+      ? 'Cash on delivery: the shop keeps the cash and owes the commission; the ledger books -commission.'
+      : 'Paid online: the platform keeps the commission and owes the shop the rest; the ledger books the shop share.',
+  };
+}
+
 module.exports = router;
 module.exports.bookDelivery = bookDelivery;
+module.exports.bookReturnReversal = bookReturnReversal;
+module.exports.orderBreakdown = orderBreakdown;
 module.exports.balanceOf = balanceOf;

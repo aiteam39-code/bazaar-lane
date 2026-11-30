@@ -53,6 +53,29 @@
           <select id="return-days"></select>
         </div>
       </div>
+      <h2 id="maker-title" class="maker-settings-title">Meet the maker</h2>
+      <p class="muted small">Shown on your shop page, so customers know who makes what they buy. Write it in your own words.</p>
+      <div class="form-grid" role="group" aria-labelledby="maker-title">
+        <div class="field">
+          <label for="state">State</label>
+          <select id="state"></select>
+          <div class="hint">Customers can find makers by state and city.</div>
+        </div>
+        <div class="field">
+          <label for="maker-since">Making since (year, optional)</label>
+          <input id="maker-since" type="text" inputmode="numeric" maxlength="4" placeholder="2015">
+        </div>
+        <div class="field wide">
+          <label for="story">Your story</label>
+          <textarea id="story" rows="4" maxlength="1000"></textarea>
+          <div class="hint">Who you are, where you work, how you started. Up to 1000 characters.</div>
+        </div>
+        <div class="field wide">
+          <label for="how-made">How your products are made</label>
+          <textarea id="how-made" rows="4" maxlength="1000"></textarea>
+          <div class="hint">Materials, tools and steps. Up to 1000 characters.</div>
+        </div>
+      </div>
       <div id="form-message" class="message" role="alert"></div>
       <button type="submit" id="save-button">Save settings</button>
     </form>

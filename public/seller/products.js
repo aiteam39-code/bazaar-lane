@@ -24,6 +24,8 @@ async function loadMyProducts() {
     showLowBanner(data.products.filter((product) => product.low));
     showProductList(data.products);
     productForm.classList.toggle('hidden', !canChange);
+    document.getElementById('bulk-box').classList.toggle('hidden', !canChange);
+    document.getElementById('bulk-categories').textContent = data.categories.map((category) => category.name).join(', ');
   } catch (error) {
     if (goToLoginIfNeeded(error)) return;
     forgetDrawnData('my-products'); // draw everything again once loading works
@@ -83,9 +85,11 @@ function productCard(product) {
   card.append(top);
   card.append(make('p', 'muted', `${product.category_name} · ${formatMoney(product.price)}`));
   if (product.hidden) card.append(make('p', 'reason', 'Hidden by the admin: ' + product.hidden_reason));
+  if (product.handmade) card.append(make('p', 'small', 'Handmade (as stated by you)'));
   card.append(stockRow(product));
   card.append(cardMessageBox(product.id));
   if (canChange) card.append(actionButtons(product));
+  card.append(historyToggle(product));
   return card;
 }
 
@@ -265,6 +269,7 @@ function startEditing(product) {
   document.getElementById('price').value = paiseToRupeesText(product.price);
   document.getElementById('description').value = product.description;
   document.getElementById('giftable').checked = product.giftable === 1;
+  document.getElementById('handmade').checked = product.handmade === 1;
   document.getElementById('size-label').value = product.size_label || '';
   document.getElementById('low-stock').value = String(product.low_stock_level);
   document.getElementById('stock-field').classList.add('hidden');
@@ -295,6 +300,7 @@ function readProductForm() {
     price: document.getElementById('price').value,
     description: document.getElementById('description').value,
     giftable: document.getElementById('giftable').checked,
+    handmade: document.getElementById('handmade').checked,
     size_label: document.getElementById('size-label').value,
     low_stock_level: numberBoxValue('low-stock'),
   };
@@ -334,5 +340,165 @@ document.getElementById('cancel-edit').addEventListener('click', () => {
   stopEditing();
   clearMessage(formMessage);
 });
+
+// ---------- Stock history ----------
+
+const openHistories = new Set(); // the products whose stock history is open (kept open when the list is drawn again)
+
+// "Stock history" under a product: opens or closes its list of stock changes.
+function historyToggle(product) {
+  const box = make('div', 'stock-history');
+  const button = actionButton('', 'secondary', () => {
+    if (openHistories.has(product.id)) openHistories.delete(product.id);
+    else openHistories.add(product.id);
+    drawHistory(product, box, button);
+  });
+  button.setAttribute('aria-expanded', 'false');
+  box.append(button, make('div', 'stock-history-panel'));
+  drawHistory(product, box, button);
+  return box;
+}
+
+// Shows (or hides) one product's stock history, asked fresh from the server each time it opens.
+async function drawHistory(product, box, button) {
+  const open = openHistories.has(product.id);
+  button.textContent = open ? 'Hide stock history' : 'Stock history';
+  button.setAttribute('aria-expanded', String(open));
+  const panel = box.querySelector('.stock-history-panel');
+  if (!open) return panel.replaceChildren();
+  panel.replaceChildren(make('p', 'small muted', 'Loading the history...'));
+  try {
+    const data = await api('GET', `/api/seller/products/${product.id}/stock-history`);
+    panel.replaceChildren(historyTable(data));
+  } catch (error) {
+    if (goToLoginIfNeeded(error)) return;
+    panel.replaceChildren(make('p', 'message error', error.message));
+  }
+}
+
+// The history as a table: when, the change (+ or -), the stock after it, and why (with the order code).
+function historyTable(data) {
+  if (data.changes.length === 0) {
+    return make('p', 'small muted', `No stock changes recorded yet (stock now: ${data.product.stock}). Every change from now on is listed here.`);
+  }
+  const table = make('table', 'split stock-history-table');
+  const caption = make('caption', 'small muted', `Stock changes of ${data.product.name}, newest first`);
+  const head = make('tr');
+  for (const word of ['When', 'Change', 'Stock after', 'Why']) head.append(make('th', '', word));
+  table.append(caption, head);
+  for (const change of data.changes) {
+    const row = make('tr');
+    const amount = change.quantity_change > 0 ? '+' + change.quantity_change : String(change.quantity_change);
+    const why = change.order_code ? `${change.reason_words} (${change.order_code})` : change.reason_words;
+    row.append(make('td', '', formatDateTime(change.at)), make('td', 'number', amount), make('td', 'number', String(change.stock_after)), make('td', '', why));
+    table.append(row);
+  }
+  const scroll = make('div', 'table-scroll');
+  scroll.append(table);
+  return scroll;
+}
+
+// ---------- Bulk upload from a CSV file ----------
+
+const bulkMessage = document.getElementById('bulk-message');
+const MOST_BULK_BYTES = 300 * 1024;
+let checkedCsv = null; // the text of the file that was checked last (the import sends exactly this)
+
+// "Check the file": sends the CSV to the server, which checks every row with the same rules as "Add a product".
+document.getElementById('bulk-check').addEventListener('click', async () => {
+  clearMessage(bulkMessage);
+  document.getElementById('bulk-result').classList.add('hidden');
+  checkedCsv = null;
+  const file = document.getElementById('bulk-file').files[0];
+  if (!file) return showMessage(bulkMessage, 'Please choose a CSV file first.', 'error');
+  if (file.size > MOST_BULK_BYTES) return showMessage(bulkMessage, 'The file must be 300 KB or smaller. Split it into smaller files.', 'error');
+  const text = await file.text();
+  try {
+    const result = await sendCsv('/api/seller/bulk/check', text);
+    if (result.file_problems.length > 0) return showMessage(bulkMessage, result.file_problems[0], 'error');
+    checkedCsv = text;
+    showBulkResult(result);
+  } catch (error) {
+    showMessage(bulkMessage, error.message, 'error');
+  }
+});
+
+// Sends CSV text to the server and returns its answer (or throws its message).
+async function sendCsv(address, text) {
+  const response = await fetch(address, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'text/csv' }, body: text });
+  const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) location.href = '/login.html?next=' + encodeURIComponent(location.pathname);
+  if (!response.ok) throw new Error(answer.error || 'The file could not be checked. Please try again.');
+  return answer;
+}
+
+// The check's result: a summary, a table of every row (Ready, or each of its problems), and the seller's choices.
+function showBulkResult(result) {
+  const blank = result.blank_lines ? ` ${result.blank_lines} empty line${result.blank_lines === 1 ? ' was' : 's were'} left out (they hold no product).` : '';
+  document.getElementById('bulk-summary').textContent =
+    `${result.total} row${result.total === 1 ? '' : 's'} checked: ${result.valid_count} ready, ${result.invalid_count} with problems.${blank}`;
+  const table = document.getElementById('bulk-table');
+  const head = make('tr');
+  for (const word of ['Line', 'Product', 'Result']) head.append(make('th', '', word));
+  table.replaceChildren(head, ...result.rows.map(bulkRow));
+  drawBulkChoices(result);
+  document.getElementById('bulk-result').classList.remove('hidden');
+}
+
+// One row of the check: "Ready: ₹250 · stock 20" or "Problems:" with each problem (words, never colour alone).
+function bulkRow(row) {
+  const tr = make('tr');
+  const result = make('td');
+  if (row.problems.length === 0) {
+    const extras = [row.preview.giftable === 1 ? 'giftable' : '', row.preview.handmade === 1 ? 'handmade' : ''].filter(Boolean);
+    result.append(make('span', 'badge badge-active', 'Ready'),
+      make('span', 'small', ` ${formatMoney(row.preview.price)} · stock ${row.preview.stock}${extras.length ? ' · ' + extras.join(', ') : ''}`));
+  } else {
+    result.append(make('span', 'badge badge-rejected', 'Problems'));
+    const list = make('ul', 'plain-list small');
+    list.append(...row.problems.map((problem) => make('li', '', problem)));
+    result.append(list);
+  }
+  tr.append(make('td', 'number', String(row.line)), make('td', '', row.name || '(no name)'), result);
+  return tr;
+}
+
+// The choices: import everything (only when every row is ready), or explicitly only the ready rows, or fix the file.
+function drawBulkChoices(result) {
+  const actions = document.getElementById('bulk-actions');
+  const note = document.getElementById('bulk-choice-note');
+  actions.replaceChildren();
+  if (result.valid_count === 0) {
+    note.textContent = 'No row is ready, so nothing can be imported. Fix the problems in your file, save it and check it again.';
+    return;
+  }
+  if (result.invalid_count === 0) {
+    note.textContent = 'Every row is ready.';
+    actions.append(actionButton(`Import all ${result.valid_count} products`, '', (event) => importCsv('all', result.valid_count, event.target)));
+    return;
+  }
+  const badLines = result.rows.filter((row) => row.problems.length > 0).map((row) => row.line);
+  note.textContent = `Rows with problems are not imported (line${badLines.length === 1 ? '' : 's'} ${badLines.join(', ')}). `
+    + 'Fix them in your file and check it again, or import only the ready rows now and add the others later.';
+  actions.append(actionButton(`Import the ${result.valid_count} ready rows`, 'secondary', (event) => importCsv('valid', result.valid_count, event.target)));
+}
+
+// Imports the checked file. The server checks the whole file again before saving anything.
+async function importCsv(mode, expected, button) {
+  if (!checkedCsv) return;
+  button.disabled = true;
+  try {
+    const answer = await sendCsv(`/api/seller/bulk/import?mode=${mode}&expect=${expected}`, checkedCsv);
+    checkedCsv = null;
+    document.getElementById('bulk-result').classList.add('hidden');
+    document.getElementById('bulk-file').value = '';
+    showMessage(bulkMessage, answer.message, 'ok');
+    forgetDrawnData('my-products');
+    await loadMyProducts();
+  } catch (error) {
+    button.disabled = false;
+    showMessage(bulkMessage, error.message, 'error');
+  }
+}
 
 refreshEvery5Seconds(loadMyProducts);

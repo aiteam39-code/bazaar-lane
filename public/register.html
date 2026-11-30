@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create an account - Bazaar Lane</title>
+  <meta name="description" content="Create a free account to keep your orders and wishlist in one place.">
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header" data-customer-header></header>
+
+  <main class="narrow">
+    <h1>Create an account</h1>
+    <p class="muted">Keep your orders and your wishlist in one place, and check out faster. You can still shop without an account.</p>
+
+    <form id="register-form" class="card" novalidate>
+      <div class="field">
+        <label for="name">Name</label>
+        <input id="name" type="text" autocomplete="name" maxlength="60" required aria-describedby="name-error">
+        <p class="field-error" id="name-error"></p>
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" maxlength="100" required aria-describedby="email-error">
+        <p class="field-error" id="email-error"></p>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" type="password" autocomplete="new-password" maxlength="100" required aria-describedby="password-hint password-error">
+        <div class="hint" id="password-hint">8 to 100 characters.</div>
+        <p class="field-error" id="password-error"></p>
+      </div>
+      <div class="field">
+        <label for="phone">Mobile number (optional)</label>
+        <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" aria-describedby="phone-hint phone-error">
+        <div class="hint" id="phone-hint">10 digits, without +91. Used to fill in checkout for you.</div>
+        <p class="field-error" id="phone-error"></p>
+      </div>
+      <div id="message" class="message" role="alert"></div>
+      <button type="submit" class="accent wide">Create account</button>
+    </form>
+
+    <p>Already have an account? <a href="/login.html">Log in</a></p>
+    <p class="muted small">Selling? <a href="/seller/signup.html">Open a shop</a> instead.</p>
+  </main>
+
+  <footer class="site-footer" data-customer-footer></footer>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/register.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gift boxes - Bazaar Lane</title>
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header" data-staff-header="admin"></header>
+
+  <main>
+    <h1>Gift boxes</h1>
+    <p class="muted">The ready-made boxes on <a href="/gift-boxes">the Gift boxes page</a>. A box has no price of its own: customers see the real prices of its products, priced by the server, with each shop's own delivery. Switch a box off to hide it, move it up or down, and add or take out products.</p>
+    <div id="message" class="message" role="status"></div>
+
+    <form id="new-box" class="card" aria-labelledby="new-box-title">
+      <h2 id="new-box-title">Add a box</h2>
+      <div class="field">
+        <label for="new-box-name">Name</label>
+        <input id="new-box-name" maxlength="50" required>
+      </div>
+      <div class="field">
+        <label for="new-box-description">Short description</label>
+        <textarea id="new-box-description" maxlength="300" rows="2"></textarea>
+      </div>
+      <button type="submit">Add box</button>
+      <p class="small muted">A new box starts switched off, so you can add its products first.</p>
+    </form>
+
+    <div id="box-list"></div>
+  </main>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/admin/gift-boxes.js" defer></script>
+</body>
+</html>

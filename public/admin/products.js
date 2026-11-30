@@ -1,21 +1,38 @@
-// admin/products.js - the admin's All products page: search every shop's products, and Hide or Unhide one.
+// admin/products.js - the admin's All products page: find any product from every shop by words, shop, category and
+// status (on sale, sold out, switched off, hidden, draft, shop not open, deleted), and Hide or Unhide one.
 // The admin cannot change prices: this page has no button for it, and the server refuses it too.
 // The list refreshes every 5 seconds, but waits while the admin is typing or has a Hide box open,
 // and it is only drawn again when something really changed.
 
 const allProductsMessage = document.getElementById('message');
-let currentSearch = '';
+const PRODUCT_FILTERS = { search: 'search', shop: 'filter-shop', category: 'filter-category', status: 'filter-status' };
+let currentQuery = '';
 
-// Loads the products for the current search (and draws them only when something changed since last time).
+// The filters in the form as address text, like "shop=2&status=sold_out".
+function productQuery() {
+  const params = new URLSearchParams();
+  for (const [key, id] of Object.entries(PRODUCT_FILTERS)) {
+    const box = document.getElementById(id);
+    const value = (box.value || box.dataset.wanted || '').trim();
+    if (value) params.set(key, value);
+  }
+  return params.toString();
+}
+
+// Loads the products for the current filters (and draws them only when something changed since last time).
 async function loadAllProducts() {
-  const searchAsked = currentSearch;
+  const asked = currentQuery;
   try {
-    const data = await api('GET', '/api/admin/products?search=' + encodeURIComponent(searchAsked));
-    if (searchAsked !== currentSearch) return; // a newer search started while this one was loading
+    const data = await api('GET', '/api/admin/insights/products?' + asked);
+    if (asked !== currentQuery) return; // a newer search started while this one was loading
     clearLoadProblem(allProductsMessage);
     if (!dataChanged('all-products', data)) return;
-    showCounts(data.counts);
+    fillChoices('filter-shop', 'All shops', data.shops.map((shop) => [String(shop.id), shop.shop_name]));
+    fillChoices('filter-category', 'All categories', data.categories.map((category) => [String(category.id), category.name]));
+    fillChoices('filter-status', 'Every status', Object.entries(data.statuses));
+    showCounts(data.counts, data.statuses);
     showAllProducts(data.products);
+    document.getElementById('more').classList.toggle('hidden', !data.more);
   } catch (error) {
     if (goToLoginIfNeeded(error)) return;
     forgetDrawnData('all-products'); // draw everything again once loading works
@@ -23,32 +40,39 @@ async function loadAllProducts() {
   }
 }
 
-// "18 products in all shops · 0 hidden · 3 LOW"
-function showCounts(counts) {
-  document.getElementById('counts').textContent = `${counts.total} products in all shops · ${counts.hidden} hidden · ${counts.low} LOW`;
+// Keeps a select's choices up to date without losing what is chosen.
+function fillChoices(id, firstWords, choices) {
+  const select = document.getElementById(id);
+  const chosen = select.value || select.dataset.wanted || '';
+  delete select.dataset.wanted;
+  select.replaceChildren(new Option(firstWords, ''), ...choices.map(([value, words]) => new Option(words, value)));
+  select.value = choices.some(([value]) => value === chosen) ? chosen : '';
 }
 
-// One card per product, or "No products found."
+// "24 products found · On sale 18 · Sold out 3 · Hidden 1" (for the words, shop and category chosen; every status)
+function showCounts(counts, statuses) {
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const parts = Object.keys(statuses).filter((key) => counts[key]).map((key) => `${statuses[key]} ${counts[key]}`);
+  document.getElementById('counts').textContent = [`${total} product${total === 1 ? '' : 's'} found`, ...parts].join(' · ');
+}
+
+// One card per product, or "No products match these filters."
 function showAllProducts(products) {
   document.getElementById('product-list').replaceChildren(...products.map(adminProductCard));
   document.getElementById('empty').classList.toggle('hidden', products.length > 0);
 }
 
-// What customers see for this product, as [badge text, badge colour].
-function customerView(product) {
-  if (product.hidden) return ['Hidden', 'badge-suspended'];
-  if (product.shop_status !== 'active') return ['Shop not open', 'badge-rejected'];
-  if (!product.active) return ['Switched off', 'badge-rejected'];
-  if (product.stock === 0) return ['Sold out', 'badge-soldout'];
-  return ['On sale', 'badge-active'];
-}
+// The badge colour for each status (the badge always says the status in words too).
+const STATUS_BADGES = {
+  on_sale: 'badge-active', sold_out: 'badge-soldout', switched_off: 'badge-rejected', hidden: 'badge-suspended',
+  draft: 'badge-pending', shop_closed: 'badge-rejected', deleted: 'badge-rejected',
+};
 
 // One product: photo and name, what customers see, shop, category, price, stock (LOW), the hide reason, Hide or Unhide.
 function adminProductCard(product) {
   const card = make('article', 'card');
-  const [viewText, viewColour] = customerView(product);
   const top = make('div', 'card-top');
-  top.append(productPicture(product, 'staff-photo'), make('h3', '', product.name), make('span', 'badge ' + viewColour, viewText));
+  top.append(productPicture(product, 'staff-photo'), make('h3', '', product.name), make('span', 'badge ' + (STATUS_BADGES[product.status] || ''), product.status_words));
   card.append(top);
   card.append(make('p', 'muted', `${product.shop_name} · ${product.category_name} · ${formatMoney(product.price)}`));
   const stock = make('div', 'stock-row');
@@ -57,7 +81,8 @@ function adminProductCard(product) {
   card.append(stock);
   if (product.hidden) card.append(make('p', 'reason', 'Hidden: ' + product.hidden_reason));
   const row = make('div', 'actions');
-  if (product.hidden) row.append(adminButton('Unhide', '', () => unhideProduct(product)));
+  if (product.deleted) row.append(make('p', 'muted small', 'Deleted by the shop. Old orders keep its name.'));
+  else if (product.hidden) row.append(adminButton('Unhide', '', () => unhideProduct(product)));
   else row.append(adminButton('Hide', 'secondary', () => askHide(product, card)));
   card.append(row);
   return card;
@@ -122,13 +147,42 @@ async function unhideProduct(product) {
   }
 }
 
-// Search: press Enter or the Search button. An empty search shows every product.
+// Search: press Enter or the Search button. The filters stay in the address, so the view can be shared.
 document.getElementById('search-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  currentSearch = document.getElementById('search').value.trim();
+  useFilters();
+});
+
+// Changing a shop, category or status searches straight away.
+for (const id of ['filter-shop', 'filter-category', 'filter-status']) {
+  document.getElementById(id).addEventListener('change', useFilters);
+}
+
+// Clear filters: every product again.
+document.getElementById('clear-filters').addEventListener('click', () => {
+  for (const id of Object.values(PRODUCT_FILTERS)) document.getElementById(id).value = '';
+  useFilters();
+});
+
+// Reads the form, keeps it in the address and loads the products.
+function useFilters() {
+  currentQuery = productQuery();
+  history.replaceState(null, '', location.pathname + (currentQuery ? '?' + currentQuery : ''));
   closeConfirmBoxes();
   clearMessage(allProductsMessage);
+  forgetDrawnData('all-products');
   loadAllProducts();
-});
+}
+
+// The filters from the address (when the page opens). The select boxes get their choices with the first load.
+(function readFiltersFromAddress() {
+  const params = new URLSearchParams(location.search);
+  for (const [key, id] of Object.entries(PRODUCT_FILTERS)) {
+    const box = document.getElementById(id);
+    box.value = params.get(key) || '';
+    if (box.tagName === 'SELECT') box.dataset.wanted = params.get(key) || '';
+  }
+  currentQuery = productQuery();
+}());
 
 refreshEvery5Seconds(loadAllProducts);

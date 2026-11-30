@@ -54,6 +54,7 @@ router.put('/api/admin/seasons/:id', auth.requireRole('admin'), async (req, res)
   if (endsAt <= startsAt) throw new HttpError(400, 'The end must be after the start.');
   const enabled = body.enabled === undefined ? season.enabled : body.enabled === true ? 1 : 0;
   await db.run('UPDATE seasons SET starts_at = ?, ends_at = ?, enabled = ? WHERE id = ?', startsAt, endsAt, enabled, season.id);
+  await require('../audit').logAudit(req, 'season.change', `season ${season.key}`, { enabled, starts_at: startsAt, ends_at: endsAt });
   res.json({ ok: true, message: `${season.name}: ${enabled ? 'on' : 'off'}, ${startsAt} to ${endsAt}.` });
 });
 

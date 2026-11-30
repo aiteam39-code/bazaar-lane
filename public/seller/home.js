@@ -111,6 +111,54 @@ async function loadDashboard() {
     format: (n) => formatMoney(Math.round(n * 100)),
   });
   document.getElementById('dashboard').classList.remove('hidden');
+  await loadAnalytics();
+}
+
+// ---------- Analytics (vendor team): best sellers, cancellations, returns and orders over time ----------
+
+const analyticsPeriod = document.getElementById('analytics-days');
+analyticsPeriod.addEventListener('change', () => {
+  forgetDrawnData('seller-analytics');
+  loadAnalytics().catch((error) => showMessage(sellerMessage, error.message, 'error'));
+});
+
+// The shop's numbers for the chosen period (only this seller's own shop; the server decides).
+async function loadAnalytics() {
+  const data = await api('GET', '/api/seller/analytics?days=' + encodeURIComponent(analyticsPeriod.value));
+  if (!dataChanged('seller-analytics', data)) return;
+  const rate = (value) => (value === null ? 'No orders yet' : null);
+  document.getElementById('analytics-tiles').replaceChildren(
+    sellerTile('Orders', { value: data.orders }, null, `${data.delivered} delivered in this period`),
+    sellerTile('Cancelled or rejected', { value: data.cancelled + data.rejected }, null, `${data.cancelled} cancelled, ${data.rejected} rejected`),
+    sellerTile('Cancellation rate', { value: data.cancellation_percent || 0, decimals: 1, suffix: '%' }, null, rate(data.cancellation_percent)),
+    data.returns
+      ? sellerTile('Return requests', { value: data.returns.requested }, null, `${data.returns.refunded} refunded, ${data.returns.declined} declined`)
+      : sellerTile('Return requests', { value: 0 }, null, 'Returns are not open yet'),
+    sellerTile('Return rate', { value: data.return_percent || 0, decimals: 1, suffix: '%' }, null,
+      data.return_percent === null ? 'Nothing delivered in this period' : null),
+  );
+  showBestSellers(data.best_sellers);
+  const unitWords = { day: 'one bar a day', week: 'one bar a week', month: 'one bar a month' };
+  mountKit(document.getElementById('orders-chart'), IK.StackedBars, {
+    title: 'Orders over time',
+    series: data.orders_over_time.series,
+    datasets: { period: { label: 'Period', caption: `${unitWords[data.orders_over_time.unit]}, by the day the order reached you`, bars: data.orders_over_time.bars } },
+    format: (n) => String(Math.round(n)),
+  });
+}
+
+// The best-selling products: units, orders and sales (items only).
+function showBestSellers(rows) {
+  const table = document.getElementById('best-table');
+  const head = make('tr');
+  for (const word of ['Product', 'Units', 'Orders', 'Sales']) head.append(make('th', '', word));
+  table.replaceChildren(head, ...rows.map((row) => {
+    const tr = make('tr');
+    tr.append(make('td', '', row.name), make('td', 'number', String(row.units)), make('td', 'number', String(row.orders)), make('td', 'number', formatMoney(Number(row.sales))));
+    return tr;
+  }));
+  table.classList.toggle('hidden', rows.length === 0);
+  document.getElementById('no-best').classList.toggle('hidden', rows.length > 0);
 }
 
 // One tile with a big rolling number; a red word only for a problem like LATE (never colour alone).

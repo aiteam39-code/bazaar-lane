@@ -60,13 +60,19 @@ app.use(cdnCaching);
 
 // One file of routes for each area. More areas are added in later sectors.
 app.use(require('./routes/auth'));
+app.use(require('./routes/account')); // customer accounts: /account, /register, orders and the saved wishlist
 app.use(require('./routes/sellers'));
 app.use(require('./routes/products'));
+app.use(require('./routes/bulk')); // sellers' bulk product upload from a CSV file (vendor team)
 app.use(require('./routes/gallery')); // a product's extra photos and details list
 app.use(require('./routes/storefront'));
+app.use(require('./routes/discover')); // makers, recommendations, find by photo (discovery team)
 app.use(require('./routes/home'));
+app.use(require('./routes/giftboxes')); // curated gift boxes (/gift-boxes) and the admin's Gift boxes page
 app.use(require('./routes/checkout'));
 app.use(require('./routes/fulfilment'));
+app.use(require('./routes/returns')); // returns after delivery and the admin's Returns and complaints (fulfilment team)
+app.use(require('./routes/notifications')); // the seller's in-app notifications (fulfilment team)
 app.use(require('./routes/payments'));
 app.use(require('./routes/reviews'));
 app.use(require('./routes/commissions'));
@@ -74,6 +80,7 @@ const trust = require('./routes/trust');
 app.use(trust);
 app.use(require('./routes/seasons'));
 app.use(require('./routes/dashboard'));
+app.use(require('./routes/admin-insights')); // admin: audit log, vendor performance, product and order search, customers (admin team)
 
 // Any other /api address does not exist.
 app.use('/api', (req, res) => {
