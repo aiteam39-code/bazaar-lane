@@ -7,6 +7,7 @@
   <meta name="description" content="Hand-made goods from independent shops.">
   <link rel="stylesheet" href="/kit/components/bundle.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/store-wow.css">
 </head>
 <body>
   <header class="site-header" data-customer-header></header>
@@ -17,12 +18,16 @@
 
     <section id="shop" class="hidden">
       <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">›</span> <span id="crumb-name">Shop</span></nav>
-      <div class="card shop-intro">
-        <h1 id="shop-name"></h1>
-        <p id="shop-city" class="vendor-line"></p>
-        <div id="shop-rating"></div>
-        <p id="shop-description" class="description"></p>
-        <ul id="shop-facts" class="facts"></ul>
+      <div class="store-hero">
+        <div id="shop-cover" class="store-cover hidden" role="group" aria-label="Pictures from this shop"></div>
+        <div class="shop-intro">
+          <p class="maker-eyebrow">Shop of a maker</p>
+          <h1 id="shop-name"></h1>
+          <p id="shop-city" class="vendor-line"></p>
+          <div id="shop-rating"></div>
+          <p id="shop-description" class="description"></p>
+        </div>
+        <ul id="shop-facts" class="store-facts" aria-label="Shop facts"></ul>
       </div>
       <section id="meet-maker" class="card meet-maker hidden" aria-labelledby="meet-maker-title">
         <h2 id="meet-maker-title">Meet the maker</h2>

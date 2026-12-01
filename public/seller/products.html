@@ -47,6 +47,13 @@
           <input id="size-label" maxlength="30" placeholder="250 g, 1 litre, 2 m x 1 m">
           <div class="hint">Shown under the name, so customers know how much they get.</div>
         </div>
+        <div class="field wide" id="ai-helper" data-ai-helper>
+          <label for="ai-notes">Write it for me (optional)</label>
+          <input id="ai-notes" maxlength="400" placeholder="A few words: hand-painted clay diyas, set of 6, from our village kiln">
+          <div class="actions"><button type="button" id="ai-draft" class="secondary">Write it for me</button></div>
+          <div id="ai-message" class="hint" role="status"></div>
+          <div class="hint">Claude drafts the name and description. Nothing is saved: read it, change anything, then add the product.</div>
+        </div>
         <div class="field wide">
           <label for="description">Description</label>
           <textarea id="description" rows="3" maxlength="500"></textarea>

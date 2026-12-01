@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ask the maker's concierge | Bazaar Lane</title>
+  <meta name="description" content="Describe a gift or a need in your own words and get hand-picked products from independent Indian makers.">
+  <link rel="stylesheet" href="/kit/components/bundle.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/concierge.css">
+</head>
+<body>
+  <header class="site-header" data-customer-header></header>
+
+  <main class="shop-main concierge-main">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">&rsaquo;</span> <span>Concierge</span></nav>
+    <h1>Ask the maker's concierge</h1>
+    <p class="concierge-intro">Tell us who it is for, what they love and what you want to spend. We will pick a few things made by independent makers.</p>
+
+    <form id="concierge-form" class="card concierge-form" novalidate>
+      <label for="question">What are you looking for?</label>
+      <textarea id="question" rows="3" maxlength="300" placeholder="A gift for my mother who loves Madhubani art, under 1500 rupees, from Bihar"></textarea>
+      <div class="concierge-count small muted"><span id="question-count">0</span> of 300</div>
+      <p class="small-heading" id="examples-heading">Or start from an idea</p>
+      <div id="example-chips" class="chips" role="group" aria-labelledby="examples-heading"></div>
+      <div id="concierge-message" class="message" role="alert"></div>
+      <button type="submit" id="ask-button" class="accent">Ask the concierge</button>
+    </form>
+
+    <section id="answer" class="concierge-answer" aria-live="polite" aria-busy="false">
+      <div id="thinking" class="concierge-thinking hidden" role="status"><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span> Asking the makers...</div>
+      <p id="answer-intro" class="concierge-lead hidden"></p>
+      <p id="answer-note" class="message hidden"></p>
+      <ul id="picks" class="concierge-picks"></ul>
+    </section>
+
+    <p class="concierge-ai-note small muted">How AI is used here: suggestions are picked by Claude from products that are in stock. Prices and stock come from our database. The "Why this" lines are written by Claude, not by the makers.</p>
+  </main>
+
+  <footer class="site-footer" data-customer-footer></footer>
+
+  <script src="/vendor/react.js" defer></script>
+  <script src="/vendor/react-dom.js" defer></script>
+  <script src="/kit/components/bundle.js" defer></script>
+  <script src="/common.js" defer></script>
+  <script src="/kit.js" defer></script>
+  <script src="/concierge.js" defer></script>
+</body>
+</html>

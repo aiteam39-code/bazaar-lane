@@ -7,18 +7,31 @@
   <meta name="description" content="Hand-made goods from independent shops.">
   <link rel="stylesheet" href="/kit/components/bundle.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/home-wow.css">
 </head>
 <body>
   <header class="site-header" data-customer-header></header>
 
   <main class="shop-main home-main">
-    <section class="home-banner hero" aria-labelledby="banner-title">
+    <section class="home-banner hero hero-wow" aria-labelledby="banner-title">
       <div class="banner-words">
-        <h1 id="banner-title">Handmade by independent makers, delivered to your door</h1>
-        <p id="banner-line">Pickles, clay pots, hand-woven cloth and gifts from small shops across India. One bag, many shops, one payment.</p>
-        <a id="banner-button" class="button accent" href="#categories-title">Shop now</a>
+        <p class="hero-eyebrow">Handmade India, direct from the maker</p>
+        <h1 id="banner-title">Buy it from the hands that made it</h1>
+        <p id="banner-line">Weavers, potters, painters and home cooks across India, each with their own shop. Fill one bag from many makers and pay once.</p>
+        <div class="hero-actions">
+          <a id="banner-button" class="button accent" href="/search?handmade=1">Shop handmade</a>
+          <a class="hero-link" href="#makers-title">Meet the makers</a>
+        </div>
       </div>
-      <div class="banner-pictures" id="banner-pictures" aria-hidden="true"></div>
+      <div class="banner-pictures hero-collage" id="banner-pictures"></div>
+    </section>
+
+    <section id="makers-section" class="makers-section wow-reveal" aria-labelledby="makers-title">
+      <div class="section-head">
+        <h2 id="makers-title">Meet the makers</h2>
+        <a class="see-all" href="/makers">See all makers</a>
+      </div>
+      <ul id="makers-strip" class="makers-strip"></ul>
     </section>
 
     <div id="message" class="message" role="alert"></div>
@@ -52,13 +65,30 @@
     <div id="category-rows" class="category-rows"></div>
     <div id="rows-more" class="rows-more" aria-live="polite"></div>
 
-    <section aria-labelledby="shops-title">
+    <section class="thread-section wow-reveal" aria-labelledby="thread-title">
+      <h2 id="thread-title">How it is made</h2>
+      <div class="thread" id="thread">
+        <svg class="thread-line thread-line-wide" viewBox="0 0 600 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          <path pathLength="1" d="M 0 20 C 60 0, 120 0, 200 20 S 340 40, 400 20 S 540 0, 600 20" />
+        </svg>
+        <svg class="thread-line thread-line-tall" viewBox="0 0 40 600" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          <path pathLength="1" d="M 20 0 C 8 100, 8 200, 20 300 S 32 500, 20 600" />
+        </svg>
+        <ol class="thread-steps">
+          <li><span class="thread-dot">1</span><h3>The maker lists it</h3><p>Each maker opens their own shop, adds their work with photos, and sets their own price and stock.</p></li>
+          <li><span class="thread-dot">2</span><h3>You pick from many makers</h3><p>Fill one bag from as many shops as you like. Pay once; the total is worked out for you.</p></li>
+          <li><span class="thread-dot">3</span><h3>Each maker ships their part</h3><p>Every maker packs and sends their own parcel, and you can follow each one on its own tracking page.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wow-reveal" aria-labelledby="shops-title">
       <h2 id="shops-title">The shops</h2>
       <div id="shops" class="grid three"></div>
       <p id="no-shops" class="muted hidden">No shops are open yet. Please come back soon.</p>
     </section>
 
-    <section class="sell-band" aria-labelledby="sell-title">
+    <section class="sell-band wow-reveal" aria-labelledby="sell-title">
       <h2 id="sell-title">Make things by hand? Sell them here.</h2>
       <p>Open your own shop in a few minutes. We only earn when you sell.</p>
       <a class="button secondary" href="/sell">Start selling</a>

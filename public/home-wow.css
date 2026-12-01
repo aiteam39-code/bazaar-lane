@@ -1,0 +1,143 @@
+/* home-wow.css - the home page's editorial look: a cinematic hero with a living collage of real maker products,
+   a "Meet the makers" strip and a "How it is made" thread. Colours and type come only from the kit's tokens;
+   the warmth comes from photographs and layout. Loaded after style.css, only by the home page. */
+
+/* ---------- Hero ---------- */
+.home-main .home-banner.hero-wow,
+html body .home-main .home-banner.hero-wow {
+  display: grid; grid-template-columns: 1fr; gap: var(--space-5); align-items: center; overflow: hidden;
+  padding: var(--space-5) var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg); border: 1px solid var(--line);
+  background:
+    radial-gradient(120% 90% at 100% 0%, var(--accent-soft) 0%, transparent 60%),
+    var(--surface-sunk);
+}
+.hero-wow .banner-words { position: relative; z-index: 2; }
+.hero-eyebrow { margin: 0 0 var(--space-3); font: var(--text-type-label); letter-spacing: 0.06em; text-transform: uppercase; font-size: 0.75rem; color: var(--accent-ink); }
+html body .home-main .home-banner.hero-wow h1 { max-width: 14ch; margin: 0 0 var(--space-3); font-size: clamp(2.5rem, 9.5vw, 4.5rem); line-height: 1.02; letter-spacing: -0.03em; font-weight: 700; text-wrap: balance; }
+html body .home-main .home-banner.hero-wow #banner-line { max-width: 44ch; margin: 0 0 var(--space-5); font-size: var(--text-body-size, 1.0625rem); color: var(--ink-muted); }
+html body .home-main .home-banner.hero-wow h1 { color: var(--ink); }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); }
+.hero-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--line-strong); }
+.hero-link:hover { text-decoration-color: var(--ink); }
+
+/* The collage: tiles are placed in percentages of one box, tilted and overlapping; --d is each tile's depth. */
+.hero-collage { position: relative; display: block; width: 100%; max-width: 560px; margin: 0 auto; aspect-ratio: 1 / 1.24; --px: 0; --py: 0; }
+.hero-collage:empty { display: none; }
+.collage-tile {
+  position: absolute; display: block; width: var(--w); left: var(--x); top: var(--y); z-index: var(--z); text-decoration: none; color: var(--ink);
+  transform: translate3d(calc(var(--px) * var(--d) * -14px), calc(var(--py) * var(--d) * -10px), 0) rotate(var(--r));
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+.collage-frame { display: block; animation: collage-float 7s var(--ease-in-out) infinite alternate; animation-delay: var(--delay); }
+.collage-photo { position: relative; display: block; aspect-ratio: 4 / 5; overflow: hidden; border-radius: var(--radius-md);
+  background: var(--surface-sunk); box-shadow: var(--shadow-card); border: 3px solid var(--surface);
+  transition: box-shadow var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-out); }
+.collage-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.collage-label { position: absolute; left: 6px; right: 6px; bottom: 6px; display: grid; gap: 1px; padding: 6px 8px; border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--ink); min-width: 0; }
+.collage-tile { --label-room: 0px; }
+.collage-name, .collage-maker { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.collage-name { font: var(--text-type-label); font-size: 0.75rem; line-height: 1.25; font-weight: 700; }
+.collage-maker { font-size: 0.6875rem; line-height: 1.25; color: var(--ink-muted); }
+.collage-tile:hover, .collage-tile:focus-visible { z-index: 9; }
+.collage-tile:hover .collage-photo, .collage-tile:focus-visible .collage-photo { scale: 1.05; box-shadow: var(--shadow-float); }
+.collage-tile:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 4px; border-radius: var(--radius-md); }
+@keyframes collage-float { from { translate: 0 -5px; } to { translate: 0 6px; } }
+
+.tile-1 { --x: 0%;  --y: 3%;  --w: 40%; --r: -5deg; --d: 0.6; --z: 6; --delay: -1s; }
+.tile-2 { --x: 57%; --y: 0%;  --w: 41%; --r: 4deg;  --d: 1;   --z: 5; --delay: -3s; }
+.tile-3 { --x: 27%; --y: 25%; --w: 41%; --r: -2deg; --d: 1.6; --z: 4; --delay: -5s; }
+.tile-4 { --x: 3%;  --y: 55%; --w: 36%; --r: 5deg;  --d: 0.9; --z: 3; --delay: -2s; }
+.tile-5 { --x: 62%; --y: 45%; --w: 36%; --r: -4deg; --d: 1.3; --z: 2; --delay: -4s; }
+.tile-6 { --x: 33%; --y: 69%; --w: 34%; --r: 3deg;  --d: 0.7; --z: 1; --delay: -6s; }
+
+@media (min-width: 800px) {
+  html body .home-main .home-banner.hero-wow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6); padding: var(--space-6) var(--space-6) var(--space-6) clamp(var(--space-6), 5vw, 64px); min-height: 560px; }
+  .hero-collage { max-width: 600px; margin-right: 0; }
+  .collage-name { font-size: 0.8125rem; }
+  .collage-maker { font-size: 0.75rem; }
+}
+
+/* ---------- Meet the makers ---------- */
+.makers-section { margin: var(--space-6) 0; }
+.makers-strip { display: flex; gap: var(--space-4); list-style: none; margin: 0; padding: var(--space-2) 0 var(--space-3);
+  overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.makers-strip::-webkit-scrollbar { display: none; }
+.maker-item { flex: 0 0 46%; scroll-snap-align: start; min-width: 0; }
+.maker-card { display: grid; gap: var(--space-1); text-decoration: none; color: var(--ink); }
+.maker-arch { display: block; aspect-ratio: 4 / 5; overflow: hidden; margin-bottom: var(--space-2);
+  border-radius: 999px 999px var(--radius-md) var(--radius-md); background: var(--surface-sunk); border: 1px solid var(--line);
+  transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.maker-arch img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform var(--dur-slow) var(--ease-out); }
+.maker-card:hover .maker-arch, .maker-card:focus-visible .maker-arch { transform: translateY(-4px); box-shadow: var(--shadow-card); }
+.maker-card:hover .maker-arch img { transform: scale(1.04); }
+.maker-card:focus-visible { outline: 2px solid var(--focus, var(--ink)); outline-offset: 4px; border-radius: var(--radius-md); }
+.maker-name { font: var(--text-type-title); font-size: 1.0625rem; line-height: 1.25; }
+.maker-place { font: var(--text-type-caption); color: var(--accent-ink); font-weight: 600; }
+.maker-story { font: var(--text-type-caption); color: var(--ink-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (min-width: 600px) { .maker-item { flex-basis: 28%; } }
+@media (min-width: 1000px) {
+  .makers-strip { overflow: visible; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .maker-item { flex: none; }
+}
+
+/* ---------- How it is made ---------- */
+.thread-section { margin: var(--space-6) 0; padding: var(--space-6) 0 var(--space-5); }
+.thread { position: relative; margin-top: var(--space-5); }
+.thread-line { position: absolute; overflow: visible; pointer-events: none; }
+.thread-line path { fill: none; stroke: var(--accent-ink); stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke;
+  stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 1800ms var(--ease-in-out); }
+.thread.is-drawn .thread-line path { stroke-dashoffset: 0; }
+.thread-line-wide { display: none; left: 0; right: 0; top: 4px; width: 100%; height: 40px; }
+.thread-line-tall { left: 0; top: 24px; width: 40px; height: calc(100% - 64px); }
+.thread-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); position: relative; }
+.thread-steps li { position: relative; padding-left: 64px; min-height: 48px; }
+.thread-dot { position: absolute; left: 0; top: 0; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--radius-pill);
+  background: var(--surface); border: 2px solid var(--accent-ink); color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums;
+  transform: scale(0.8); opacity: 0.4; transition: transform var(--dur-slow) var(--ease-spring), opacity var(--dur-base) var(--ease-out); }
+.thread.is-drawn .thread-dot { transform: none; opacity: 1; }
+.thread.is-drawn li:nth-child(2) .thread-dot { transition-delay: 500ms; }
+.thread.is-drawn li:nth-child(3) .thread-dot { transition-delay: 1000ms; }
+.thread-steps h3 { margin: 0 0 var(--space-1); font: var(--text-type-title); }
+.thread-steps p { margin: 0; max-width: 36ch; color: var(--ink-muted); }
+@media (min-width: 800px) {
+  .thread-line-tall { display: none; }
+  .thread-line-wide { display: block; top: 0; }
+  .thread-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); }
+  .thread-steps li { padding: 64px 0 0; }
+  .thread-dot { left: 0; top: 0; }
+  .thread-line-wide { width: 100%; }
+}
+.thread:not(.is-drawn) .thread-line path { stroke-dashoffset: 1; }
+
+/* ---------- Reveals: content is visible by default; only sections the script marks below the fold start faded ---------- */
+.wow-hide { opacity: 0; transform: translateY(24px); }
+.wow-hide.wow-in { opacity: 1; transform: none; transition: opacity var(--dur-slow) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
+
+/* ---------- Calmer page below the hero: lifted cards ---------- */
+.home-main .promo-card, .home-main .category-tile .tile-photo, .home-main .shop-card, .home-main .row-card {
+  transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.home-main .promo-card:hover, .home-main .shop-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-card); }
+.home-main .category-tile:hover .tile-photo { transform: translateY(-3px); box-shadow: var(--shadow-card); }
+.home-main .section-head, .home-main > section > h2 { letter-spacing: -0.015em; }
+.home-main .promo-section { margin-top: var(--space-6); }
+
+/* ---------- Reduced motion: everything is shown, nothing travels ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .collage-frame { animation: none; }
+  .collage-tile, .collage-photo, .maker-arch, .maker-arch img { transition: none; }
+  .collage-tile { transform: rotate(var(--r)); }
+  .thread-line path { stroke-dashoffset: 0; transition: none; }
+  .thread-dot { transform: none; opacity: 1; transition: none; }
+  .wow-hide { opacity: 1; transform: none; }
+  .home-main .promo-card:hover, .home-main .shop-card:hover, .home-main .category-tile:hover .tile-photo, .maker-card:hover .maker-arch { transform: none; }
+}
+
+/* A grid track would otherwise grow to the widest row title and push the page sideways on a phone. */
+.home-main .category-rows { grid-template-columns: minmax(0, 1fr); }
+
+html body .home-main .home-banner.hero-wow h1 { color: var(--ink); }
+html body .home-main .home-banner.hero-wow .hero-eyebrow { color: var(--accent-ink); }
+html body .home-main .home-banner.hero-wow #banner-line { color: var(--ink-muted); }

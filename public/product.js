@@ -44,6 +44,7 @@ function showProduct(data) {
   stock.classList.toggle('is-few', Boolean(product.few_left));
   showBuyRow(product);
   showFacts(shop, delivery);
+  showMakerCard(product, shop);
   document.getElementById('arrives-christmas').classList.toggle('hidden', !data.arrives_before_christmas);
   document.getElementById('product-description').textContent = product.description || 'No description yet.';
   showDetails(data.details || {});
@@ -104,6 +105,12 @@ function photoLabel(name, index, count) {
 // Shows one photo big and marks its thumbnail as the one showing.
 function showPhoto(name, urls, index, buttons) {
   const photo = document.getElementById('product-photo');
+  const changed = photo.getAttribute('src') && photo.getAttribute('src') !== urls[index];
+  if (changed) { // a soft crossfade (dropped with reduced motion by the CSS)
+    photo.classList.remove('is-fading');
+    void photo.offsetWidth;
+    photo.classList.add('is-fading');
+  }
   photo.src = urls[index];
   photo.alt = photoLabel(name, index, urls.length);
   buttons.forEach((button, at) => button.setAttribute('aria-pressed', String(at === index)));
@@ -117,6 +124,39 @@ function moveBetweenThumbs(event, index, buttons) {
   const next = (moves[event.key] + buttons.length) % buttons.length;
   buttons[next].focus();
   buttons[next].click();
+}
+
+// "Made by": the maker's own pictures, name, place, a short story, the handmade label (as stated by the shop), how it is
+// made, and links to the shop. Everything typed by the shop goes in with textContent.
+function showMakerCard(product, shop) {
+  const place = [shop.city, shop.state].filter(Boolean).join(', ');
+  document.getElementById('maker-card-title').textContent = shop.shop_name;
+  document.getElementById('maker-place').textContent = place;
+  document.getElementById('maker-rating').replaceChildren(ratingLine(shop.rating, shop.review_count, true));
+  const photos = (shop.photos || []).slice(0, 1);
+  const holder = document.getElementById('maker-photo');
+  if (photos.length) {
+    const picture = make('img');
+    picture.src = photos[0];
+    picture.alt = '';
+    picture.loading = 'lazy';
+    holder.replaceChildren(picture);
+  } else {
+    holder.replaceChildren(document.createTextNode((shop.shop_name || '?').trim().charAt(0).toUpperCase()));
+  }
+  const story = (shop.story || '').trim();
+  const storyLine = document.getElementById('maker-story');
+  storyLine.textContent = story;
+  storyLine.classList.toggle('hidden', !story);
+  const how = (shop.how_made || '').trim();
+  document.getElementById('maker-how-text').textContent = how;
+  document.getElementById('maker-how').classList.toggle('hidden', !how);
+  document.getElementById('maker-handmade').classList.toggle('hidden', !product.handmade);
+  const address = '/store/' + encodeURIComponent(shop.slug);
+  document.getElementById('maker-meet').href = address;
+  document.getElementById('maker-more').href = address + '#products-title';
+  document.getElementById('maker-more').textContent = 'More from ' + shop.shop_name;
+  document.getElementById('maker-card').classList.remove('hidden');
 }
 
 // The seller's details as a list of "label: value". Food shows "Diet: Vegetarian" with the green-square veg mark

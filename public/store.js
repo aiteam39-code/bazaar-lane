@@ -33,10 +33,44 @@ function showShop(shop) {
   showMadeIn(shop);
   document.getElementById('shop-rating').replaceChildren(ratingLine(shop.rating, shop.review_count));
   document.getElementById('shop-description').textContent = shop.description;
-  const facts = [shippingText(shop), dispatchText(shop.dispatch_days), returnsText(shop.return_days)];
-  document.getElementById('shop-facts').replaceChildren(...facts.map((fact) => make('li', '', fact)));
+  showFactsRow(shop);
+  showCover();
   showMeetTheMaker(shop);
   document.getElementById('shop').classList.remove('hidden');
+}
+
+// The facts row: when the shop sends, returns, shipping, and how many of its products are stated as handmade.
+function showFactsRow(shop) {
+  const handmade = shopProducts.filter((product) => product.handmade).length;
+  const facts = [
+    ['Dispatch', dispatchText(shop.dispatch_days)],
+    ['Returns', returnsText(shop.return_days)],
+    ['Shipping', shippingText(shop)],
+  ];
+  if (handmade) facts.push(['Handmade', `${handmade} of ${shopProducts.length} products, as stated by the shop`]);
+  document.getElementById('shop-facts').replaceChildren(...facts.map(([label, value]) => {
+    const item = make('li');
+    item.append(make('span', 'fact-label', label), document.createTextNode(value));
+    return item;
+  }));
+}
+
+// The cover: a mosaic of up to 5 of the shop's real product photos (no photos, no cover; the page still reads well).
+function showCover() {
+  const urls = [...new Set(shopProducts.map((product) => product.photo_url).filter(Boolean))].slice(0, 5);
+  const cover = document.getElementById('shop-cover');
+  cover.className = 'store-cover hidden';
+  if (!urls.length) return cover.replaceChildren();
+  cover.replaceChildren(...urls.map((url, index) => {
+    const picture = make('img', 'tile-' + index);
+    picture.src = url;
+    picture.alt = index === 0 ? 'Products from this shop' : '';
+    if (index > 0) picture.setAttribute('aria-hidden', 'true');
+    picture.loading = index === 0 ? 'eager' : 'lazy';
+    return picture;
+  }));
+  cover.classList.add('count-' + urls.length);
+  cover.classList.remove('hidden');
 }
 
 // "Made in Jaipur, Rajasthan", the city a link to the other makers there (/makers/jaipur).

@@ -292,6 +292,31 @@ function stopEditing() {
   delete productForm.dataset.busy;
 }
 
+// "Write it for me": Claude drafts a name, description, size and handmade tick from a few words. It only fills the
+// boxes (the seller edits, then saves as usual); the text goes in as values, never as HTML.
+document.getElementById('ai-draft').addEventListener('click', async () => {
+  const aiMessage = document.getElementById('ai-message');
+  const aiButton = document.getElementById('ai-draft');
+  aiButton.disabled = true;
+  aiMessage.textContent = 'Writing a draft...';
+  try {
+    const { draft } = await api('POST', '/api/seller/ai/listing', {
+      notes: document.getElementById('ai-notes').value, category_id: document.getElementById('category').value,
+    });
+    document.getElementById('name').value = draft.name;
+    document.getElementById('description').value = draft.description;
+    if (draft.size_label) document.getElementById('size-label').value = draft.size_label;
+    document.getElementById('handmade').checked = draft.handmade === true;
+    if (draft.category_id && !document.getElementById('category').value) document.getElementById('category').value = String(draft.category_id);
+    aiMessage.textContent = 'Draft ready. Please check every word before you add the product.';
+  } catch (error) {
+    if (goToLoginIfNeeded(error)) return;
+    aiMessage.textContent = error.message;
+  } finally {
+    aiButton.disabled = false;
+  }
+});
+
 // The values typed in the form. Stock is only sent when adding a product.
 function readProductForm() {
   const values = {

@@ -4,6 +4,16 @@
 // Rule: text from people always goes in as React text or textContent, never as HTML.
 
 const h = React.createElement;
+
+// The shared finish (polish.css) is added after style.css on every page that loads this file.
+(function addPolishStyles() {
+  if (document.querySelector('link[href="/polish.css"]')) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = '/polish.css';
+  const season = document.querySelector('link[href^="/seasons/"]');
+  document.head.insertBefore(link, season || null);
+})();
 const kitRoots = new WeakMap();
 
 // Draws a kit component into an element (again, when called again for the same element).
@@ -368,7 +378,9 @@ function buildCustomerHeader(host) {
   sell.href = '/sell';
   const orders = make('a', 'orders-link', 'My orders');
   orders.href = '/orders.html';
-  nav.append(menu, sell, orders, accountLink('account-link'), sideMenuButton());
+  const concierge = make('a', 'concierge-link', 'Ask the concierge');
+  concierge.href = '/concierge';
+  nav.append(menu, concierge, sell, orders, accountLink('account-link'), sideMenuButton());
 
   bar.append(brandBox, search, nav, right);
   host.replaceChildren(bar);
@@ -583,12 +595,14 @@ function buildCustomerFooter(host) {
     footerColumn('Help', [['FAQ', '/faq'], ['Shipping', '/shipping'], ['Refunds and returns', '/refunds'], ['Find my orders', '/find-my-orders.html'], ['Contact', '/contact']]),
     footerColumn('Company', [['About', '/about'], ['How it works', '/how-it-works'], ['Terms', '/terms'], ['Privacy', '/privacy']]),
   );
+  const brandBox = make('div', 'footer-brand');
+  brandBox.append(make('p', 'footer-brand-name', siteName()), make('p', 'footer-brand-line', 'Handmade India, direct from the maker.'));
   const contact = make('p', 'footer-contact');
   const mail = make('a', '', SUPPORT_EMAIL);
   mail.href = 'mailto:' + SUPPORT_EMAIL;
   contact.append('Write to us: ', mail);
   const line = make('p', 'footer-line', `\u00A9 2026 ${siteName()} · handmade by independent makers`);
-  host.replaceChildren(columns, contact, line);
+  host.replaceChildren(brandBox, columns, contact, line);
   fillFooterShop(shop.querySelector('ul'));
 }
 
@@ -659,7 +673,7 @@ function openSideMenu(button) {
   const close = make('button', 'side-close', 'Close');
   close.type = 'button';
   const shopList = make('ul', 'side-links');
-  for (const [text, address] of [['My orders', '/orders.html'], ['Gift boxes', '/gift-boxes'], ['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['Sell on ' + siteName(), '/sell']]) {
+  for (const [text, address] of [['My orders', '/orders.html'], ['Ask the concierge', '/concierge'], ['Gift boxes', '/gift-boxes'], ['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['Sell on ' + siteName(), '/sell']]) {
     const item = make('li');
     const link = make('a', '', text);
     link.href = address;
