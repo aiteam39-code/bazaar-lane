@@ -59,6 +59,8 @@ async function openTestDatabase() {
   await database.ready();
   // The Winter look is switched off in the test copy, so the season checks see only Christmas (as they were written).
   await db.run("UPDATE seasons SET enabled = 0 WHERE key = 'winter'");
+  // The tests of the waiting-for-approval path need auto-approval off; the AUTOAPPROVE check switches it on by itself.
+  await db.run("INSERT INTO settings (key, value) VALUES ('auto_approve_shops', '0') ON CONFLICT (key) DO UPDATE SET value = '0'");
 }
 
 // Stops the test database (if it was started).
@@ -2331,6 +2333,26 @@ async function runChecks() {
     const shops = (await state.admin.call('GET', '/api/admin/shops?tab=active')).data;
     const row = JSON.stringify(shops).includes('123456789012') ? null : (shops.shops || []).find((s) => s.shop_name === 'Chilli Lane Pantry');
     expect(row && row.payout_details && row.payout_details.account === 'ending 9012', `the admin sees the account masked, got ${JSON.stringify(row && row.payout_details)}`);
+  });
+
+  await check('AUTOAPPROVE', 'With auto-approval on (the default for the live site), a new shop is live as soon as it signs up: it is on the home page and its page opens, the seller can add products, and the admin can still suspend it; with it switched off, shops wait for the admin again', async () => {
+    await db.run("UPDATE settings SET value = '1' WHERE key = 'auto_approve_shops'");
+    try {
+      const shop = await signUpShop('ZZ Auto Shop', 'zz-auto@check.test', '9000000955');
+      const me = await shop.call('GET', '/api/me');
+      expect(me.status === 200 && me.data.shop.status === 'active', `an auto-approved shop should be active, got ${show(me)}`);
+      expect((await newBrowser().call('GET', '/api/store/zz-auto-shop')).status === 200, 'its shop page should open at once');
+      expect((await homePageShops()).includes('ZZ Auto Shop'), 'it should be on the home page');
+      const row = await db.get("SELECT approved_at FROM sellers WHERE slug = 'zz-auto-shop'");
+      expect(row && row.approved_at, 'approved_at is recorded');
+      const suspend = await state.admin.call('POST', `/api/admin/shops/${(await db.get("SELECT id FROM sellers WHERE slug = 'zz-auto-shop'")).id}/suspend`, { reason: 'ZZ check suspend' });
+      expect(suspend.status === 200, `the admin can still suspend it, got ${show(suspend)}`);
+      await db.run("UPDATE settings SET value = '0' WHERE key = 'auto_approve_shops'");
+      const waiting = await signUpShop('ZZ Waiting Shop', 'zz-waiting@check.test', '9000000956');
+      expect((await waiting.call('GET', '/api/me')).data.shop.status === 'pending', 'with auto-approval off a new shop waits for the admin');
+    } finally {
+      await db.run("UPDATE settings SET value = '0' WHERE key = 'auto_approve_shops'");
+    }
   });
 
   await check('PENDING', 'A pending seller saves shop settings and adds a draft product, and no customer answer, page, bag or sitemap shows it', async () => {

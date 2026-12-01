@@ -57,9 +57,24 @@ router.get('/seller/signup.html', async (req, res) => {
 router.post('/api/sellers/signup', async (req, res) => {
   const form = readSignupForm(req.body || {});
   const userId = await createPendingShop(form);
+  await autoApproveNewShop(userId); // shops go live at once, unless the admin switched auto-approval off
   await auth.startSession(res, userId);
   res.status(201).json({ ok: true, redirect: '/seller/' });
 });
+
+// Auto-approval (the owner's choice on 2026-12-01): a new shop goes live as soon as it signs up. The admin can still
+// reject or suspend it later. Setting auto_approve_shops = '0' in the settings table switches this off again.
+async function autoApproveNewShop(userId) {
+  const setting = await db.get("SELECT value FROM settings WHERE key = 'auto_approve_shops'");
+  if (setting && setting.value === '0') return;
+  const user = await db.get('SELECT seller_id FROM users WHERE id = ?', userId);
+  if (!user || !user.seller_id) return;
+  await db.tx(async () => {
+    const result = await db.run("UPDATE sellers SET status = 'active', status_reason = NULL WHERE id = ? AND status = 'pending'", user.seller_id);
+    if (result.changes === 1) await markApproved(user.seller_id);
+  });
+  await mail.sendShopDecision(user.seller_id, true);
+}
 
 // Admin: the shops in one tab (pending, active, suspended or rejected), and how many shops each tab has.
 router.get('/api/admin/shops', auth.requireRole('admin'), async (req, res) => {
