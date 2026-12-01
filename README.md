@@ -60,3 +60,4 @@ Set these in the shell (or in Netlify's settings), never in code or in a file th
 - `DATABASE_URL`: the Postgres connection (live). Without it a laptop starts its own database.
 - `ANTHROPIC_API_KEY`: switches on the Claude features (the concierge at `/concierge` and "Write it for me" on the seller Products page). Read only on the server. Without it the concierge falls back to normal search and the seller helper says it is not switched on.
 - `ANTHROPIC_MODEL` (optional): the model name; the default is a fast one.
+- `CONCIERGE_MODEL` (optional): the model for the gift concierge (default `claude-haiku-5-5`; `ANTHROPIC_MODEL` also works). The concierge is `POST /api/concierge { query }` (10 requests a minute per visitor, 12 second timeout). Without a key, or if the AI fails, the five demo questions are answered from `demo-fallback.json` (product names, turned into ids at serve time) and anything else gets plain search matches with an honest note. See `.env.example`.

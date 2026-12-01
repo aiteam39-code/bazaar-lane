@@ -465,3 +465,5 @@ module.exports = router;
 module.exports.sendOrderEmails = sendOrderEmails;
 module.exports.earlyBirdRateFor = earlyBirdRateFor;
 module.exports.commissionRateWithReason = commissionRateWithReason;
+module.exports.priceCart = priceCart; // the concierge prices its picks with the same code as the bag
+module.exports.cartForCustomers = cartForCustomers;

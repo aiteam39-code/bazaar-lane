@@ -1,0 +1,50 @@
+[
+  {
+    "query": "Gift for my mom in Pune, loves gardening, under ₹2,000",
+    "intro": "A few green-fingered gifts: a Pune nursery's tools and plants, with a clay pot set and a crochet planter from other makers.",
+    "picks": [
+      { "name": "Garden Tool Set", "shop": "Green Thumb Nursery", "reason": "Practical tools from a Pune nursery, a gift a gardener will use every week." },
+      { "name": "Money Plant in Ceramic Pot", "shop": "Green Thumb Nursery", "reason": "A living plant in a ceramic pot, easy to look after." },
+      { "name": "Small Clay Herb Pots", "shop": "Terracotta Corner", "reason": "Small clay pots from Khurja, just right for herbs on a windowsill." },
+      { "name": "Crochet Sunflower Pot", "shop": "Woolly Hook Studio", "reason": "A hand-crocheted sunflower in a pot that never needs watering." }
+    ]
+  },
+  {
+    "query": "something for Diwali",
+    "intro": "Festive picks for Diwali: lamps to light, a painted kalash and a box of sweets, each from a different maker.",
+    "picks": [
+      { "name": "Clay Diya Set (12)", "shop": "Terracotta Corner", "reason": "A set of twelve clay diyas to light the home." },
+      { "name": "Painted Rangoli Diyas", "shop": "Terracotta Corner", "reason": "Painted diyas that sit beside a rangoli." },
+      { "name": "Hand-painted Kalash", "shop": "Mithila Rang", "reason": "A hand-painted kalash from Madhubani, for the puja or the doorway." },
+      { "name": "Festive Sweets Hamper", "shop": "Thekua Ghar", "reason": "A hamper of festive sweets to share with family and guests." }
+    ]
+  },
+  {
+    "query": "blue saree",
+    "intro": "Our one indigo saree comes from Bagru Block Prints, with two block-printed pieces from the same shop and a handloom stole to go with it.",
+    "picks": [
+      { "name": "Indigo Bagru Print Saree", "shop": "Bagru Block Prints", "reason": "The closest match: an indigo (deep blue) block-printed saree from Jaipur." },
+      { "name": "Block-printed Cotton Dupatta", "shop": "Bagru Block Prints", "reason": "A block-printed dupatta from the same maker; check the photo for its colour." },
+      { "name": "Cotton Stole", "shop": "Handloom Nook", "reason": "A handloom cotton stole from Kannur to wear with it; check the photo for its colour." }
+    ]
+  },
+  {
+    "query": "gift for a friend who loves cooking",
+    "intro": "For a friend who cooks: a clay tawa, a block-printed apron and two pantry favourites from different makers.",
+    "picks": [
+      { "name": "Clay Tawa", "shop": "Terracotta Corner", "reason": "A clay tawa for rotis and dosas, made by a Khurja potter." },
+      { "name": "Cotton Apron", "shop": "Bagru Block Prints", "reason": "A block-printed cotton apron that is as handy as it is pretty." },
+      { "name": "Crispy Chilli Oil", "shop": "Chilli Lane Pantry", "reason": "A jar of chilli oil from a Jaipur pantry to lift everyday meals." },
+      { "name": "Garam Masala", "shop": "Chilli Lane Pantry", "reason": "A garam masala from the same pantry, a kitchen staple." }
+    ]
+  },
+  {
+    "query": "housewarming gift under ₹1,500",
+    "intro": "A housewarming trio from three makers: a hanging lamp, a block-printed table runner and a tulsi plant.",
+    "picks": [
+      { "name": "Hanging Clay Lamp", "shop": "Terracotta Corner", "reason": "A clay lamp to hang by the entrance or on a balcony." },
+      { "name": "Block-printed Cotton Table Runner", "shop": "Bagru Block Prints", "reason": "A block-printed runner that dresses up a new dining table." },
+      { "name": "Tulsi Plant", "shop": "Green Thumb Nursery", "reason": "A tulsi plant, a traditional blessing for a new home." }
+    ]
+  }
+]

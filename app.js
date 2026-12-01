@@ -69,6 +69,7 @@ app.use(require('./routes/storefront'));
 app.use(require('./routes/discover')); // makers, recommendations, find by photo (discovery team)
 app.use(require('./routes/home'));
 app.use(require('./routes/ai')); // the concierge and Write it for me (Claude; the key comes from the environment only)
+app.use(require('./routes/concierge')); // POST /api/concierge: the gift concierge engine (also behind /api/ai/concierge)
 app.use(require('./routes/giftboxes')); // curated gift boxes (/gift-boxes) and the admin's Gift boxes page
 app.use(require('./routes/checkout'));
 app.use(require('./routes/fulfilment'));

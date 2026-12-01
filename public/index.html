@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/kit/components/bundle.css">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/home-wow.css">
+  <link rel="stylesheet" href="/concierge.css">
 </head>
 <body>
   <header class="site-header" data-customer-header></header>
@@ -24,6 +25,22 @@
         </div>
       </div>
       <div class="banner-pictures hero-collage" id="banner-pictures"></div>
+    </section>
+
+    <section id="concierge-panel" class="concierge-panel" aria-labelledby="concierge-title">
+      <h2 id="concierge-title">Ask the gift concierge</h2>
+      <p class="concierge-panel-intro">Tell us who it is for, what they love and what you want to spend. We will pick a few things from different makers.</p>
+      <form class="concierge-panel-form" novalidate>
+        <label class="visually-hidden" for="concierge-query">What are you looking for?</label>
+        <input id="concierge-query" name="query" type="text" maxlength="300" autocomplete="off" placeholder="Gift for my mom in Pune, loves gardening, under ₹2,000">
+        <button type="submit" class="secondary">Find gifts</button>
+      </form>
+      <div class="chips" role="group" aria-label="Example requests">
+        <button type="button" class="chip">Gift for my mom in Pune, loves gardening, under ₹2,000</button>
+        <button type="button" class="chip">something for Diwali</button>
+        <button type="button" class="chip">blue saree</button>
+      </div>
+      <div class="concierge-region" aria-live="polite" aria-busy="false"></div>
     </section>
 
     <section id="makers-section" class="makers-section wow-reveal" aria-labelledby="makers-title">
@@ -102,6 +119,7 @@
   <script src="/kit/components/bundle.js" defer></script>
   <script src="/common.js" defer></script>
   <script src="/kit.js" defer></script>
+  <script src="/concierge-panel.js" defer></script>
   <script src="/home.js" defer></script>
 </body>
 </html>

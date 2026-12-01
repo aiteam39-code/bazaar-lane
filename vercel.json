@@ -6,7 +6,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{public/**,kit/**,sample-photos/**,node_modules/react/umd/**,node_modules/react-dom/umd/**,node_modules/@fontsource/instrument-sans/**,fulfilment-tables.js,sample-stories.js}"
+      "includeFiles": "{public/**,kit/**,sample-photos/**,node_modules/react/umd/**,node_modules/react-dom/umd/**,node_modules/@fontsource/instrument-sans/**,fulfilment-tables.js,sample-stories.js,demo-fallback.json}"
     }
   },
   "rewrites": [

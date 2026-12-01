@@ -27,14 +27,9 @@
       <button type="submit" id="ask-button" class="accent">Ask the concierge</button>
     </form>
 
-    <section id="answer" class="concierge-answer" aria-live="polite" aria-busy="false">
-      <div id="thinking" class="concierge-thinking hidden" role="status"><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span> Asking the makers...</div>
-      <p id="answer-intro" class="concierge-lead hidden"></p>
-      <p id="answer-note" class="message hidden"></p>
-      <ul id="picks" class="concierge-picks"></ul>
-    </section>
+    <section id="answer" class="concierge-region" aria-live="polite" aria-busy="false" aria-label="Concierge answer"></section>
 
-    <p class="concierge-ai-note small muted hidden">How AI is used here: suggestions are picked by Claude from products that are in stock. Prices and stock come from our database. The "Why this" lines are written by Claude, not by the makers.</p>
+    <p class="concierge-ai-note small muted">When the answer says an AI chose the products, it picked them from products that are in stock and wrote the short reasons. Prices, stock and delivery always come from our database.</p>
     <p class="small muted">Suggestions come from products that are in stock. Prices and stock always come from our database.</p>
   </main>
 
@@ -45,6 +40,7 @@
   <script src="/kit/components/bundle.js" defer></script>
   <script src="/common.js" defer></script>
   <script src="/kit.js" defer></script>
+  <script src="/concierge-panel.js" defer></script>
   <script src="/concierge.js" defer></script>
 </body>
 </html>
