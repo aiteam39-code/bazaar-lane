@@ -14,7 +14,7 @@ const PROJECT = path.join(__dirname, '..');
 const PUBLIC = path.join(PROJECT, 'public');
 const OUT = path.join(PROJECT, 'netlify', 'dist');
 const STAFF_FOLDERS = ['admin', 'seller']; // behind a login: only the function may answer them
-const COPY_TYPES = /\.(js|css|json|svg|png|jpe?g|webp|gif|ico|woff2?|txt)$/i;
+const COPY_TYPES = /\.(js|css|json|svg|png|jpe?g|webp|gif|ico|woff2?|txt|mp4)$/i;
 
 // How long browsers may keep each kind of file. Scripts and styles have no version in their names, so a browser keeps
 // them only 1 minute and then asks again (a quick "not changed" from the CDN); a deploy shows within a minute.

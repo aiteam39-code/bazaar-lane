@@ -9,12 +9,14 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/home-wow.css">
   <link rel="stylesheet" href="/concierge.css">
+  <link rel="stylesheet" href="/bg-video.css">
 </head>
 <body>
   <header class="site-header" data-customer-header></header>
 
   <main class="shop-main home-main">
     <section class="home-banner hero hero-wow" aria-labelledby="banner-title">
+      <div class="bg-video bg-video-weaving bg-video-star" aria-hidden="true"><video muted loop playsinline preload="none" tabindex="-1" data-src="/videos/weaving.mp4"></video></div>
       <div class="banner-words">
         <p class="hero-eyebrow">Handmade India, direct from the maker</p>
         <h1 id="banner-title">Buy it from the hands that made it</h1>
@@ -43,7 +45,8 @@
       <div class="concierge-region" aria-live="polite" aria-busy="false"></div>
     </section>
 
-    <section id="makers-section" class="makers-section wow-reveal" aria-labelledby="makers-title">
+    <section id="makers-section" class="makers-section has-bg-video wow-reveal" aria-labelledby="makers-title">
+      <div class="bg-video bg-video-copper bg-video-small" aria-hidden="true"><video muted loop playsinline preload="none" tabindex="-1" data-src="/videos/copper.mp4"></video></div>
       <div class="section-head">
         <h2 id="makers-title">Meet the makers</h2>
         <a class="see-all" href="/makers">See all makers</a>
@@ -82,7 +85,8 @@
     <div id="category-rows" class="category-rows"></div>
     <div id="rows-more" class="rows-more" aria-live="polite"></div>
 
-    <section class="thread-section wow-reveal" aria-labelledby="thread-title">
+    <section class="thread-section has-bg-video wow-reveal" aria-labelledby="thread-title">
+      <div class="bg-video bg-video-bangles bg-video-small" aria-hidden="true"><video muted loop playsinline preload="none" tabindex="-1" data-src="/videos/bangles.mp4"></video></div>
       <h2 id="thread-title">How it is made</h2>
       <div class="thread" id="thread">
         <svg class="thread-line thread-line-wide" viewBox="0 0 600 40" preserveAspectRatio="none" aria-hidden="true" focusable="false">
@@ -121,5 +125,6 @@
   <script src="/kit.js" defer></script>
   <script src="/concierge-panel.js" defer></script>
   <script src="/home.js" defer></script>
+  <script src="/bg-video.js" defer></script>
 </body>
 </html>

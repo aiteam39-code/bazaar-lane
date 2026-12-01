@@ -1,0 +1,49 @@
+/* bg-video.css - small background videos behind three home page sections (weaving behind the hero, copper behind
+   "Meet the makers", bangles behind "How it is made"). They are muted, dimmed and tinted with the theme's own colours,
+   sit BEHIND the content (nothing moves), and a still photo shows instead for people who prefer reduced motion. */
+.home-banner.hero-wow,
+.makers-section.has-bg-video,
+.thread-section.has-bg-video { position: relative; isolation: isolate; }
+
+.bg-video {
+  position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none;
+  background-position: center; background-size: cover; background-repeat: no-repeat; /* the still photo (poster) */
+}
+.bg-video-weaving { background-image: url(/videos/weaving.jpg); }
+.bg-video-copper { background-image: url(/videos/copper.jpg); }
+.bg-video-bangles { background-image: url(/videos/bangles.jpg); }
+
+.bg-video video {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  opacity: 0; transition: opacity var(--dur-slow) var(--ease-out);
+}
+.bg-video.is-playing video { opacity: var(--bg-video-strength, 0.28); }
+
+/* The theme's own surface colour washes over the video, so light and night themes both stay readable. */
+.bg-video::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--canvas) 78%, transparent); }
+
+/* The star: the weaving video behind the hero. Strong on the right (under the collage), calm on the left (under the words). */
+.bg-video-star { --bg-video-strength: 0.7; border-radius: var(--radius-lg); }
+.bg-video-star::after {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--surface) 92%, transparent) 0%,
+    color-mix(in srgb, var(--surface) 70%, transparent) 45%,
+    color-mix(in srgb, var(--surface) 38%, transparent) 100%);
+}
+@media (max-width: 719px) {
+  .bg-video-star::after {
+    background: linear-gradient(180deg,
+      color-mix(in srgb, var(--surface) 90%, transparent) 0%,
+      color-mix(in srgb, var(--surface) 78%, transparent) 55%,
+      color-mix(in srgb, var(--surface) 50%, transparent) 100%);
+  }
+}
+
+/* The small supporting ones reach a little past their section so the section's own layout does not move. */
+.bg-video-small { inset: calc(var(--space-3) * -1) calc(var(--space-4) * -1); border-radius: var(--radius-lg); --bg-video-strength: 0.32; }
+.bg-video-small::after { background: color-mix(in srgb, var(--canvas) 80%, transparent); }
+
+/* Reduced motion: no video at all, only the still photo. */
+@media (prefers-reduced-motion: reduce) {
+  .bg-video video { display: none; }
+}
