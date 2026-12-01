@@ -310,7 +310,7 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
 .shop-bar .header-links { grid-area: links; margin-left: 0; justify-self: end; gap: 0 var(--space-4); font: var(--text-type-label); }
 .header-links a { color: var(--ink); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
 .header-links a:hover { text-decoration: underline; }
-.sell-link, .orders-link, .shop-bar .category-menu { display: none; }
+.sell-link, .concierge-link, .orders-link, .shop-bar .category-menu { display: none; }
 .delivery-line { position: relative; font: var(--text-type-caption); margin: 0; min-height: 1.4em; }
 .delivery-line summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; gap: 0 var(--space-2); align-items: center; min-height: 24px; }
 .delivery-line summary::-webkit-details-marker { display: none; }
@@ -352,7 +352,7 @@ legend { font: var(--text-type-label); padding: 0 var(--space-1); }
 @media (min-width: 900px) {
   .site-header .shop-bar { grid-template-columns: auto minmax(260px, 1fr) auto; grid-template-areas: "brand search right" "links links links"; gap: var(--space-2) var(--space-5); }
   .shop-bar .header-links { justify-self: start; }
-  .sell-link, .orders-link { display: inline-flex; }
+  .sell-link, .concierge-link, .orders-link { display: inline-flex; }
   .shop-bar .category-menu { display: block; }
 }
 
@@ -857,7 +857,7 @@ input[aria-invalid="true"], textarea[aria-invalid="true"], select[aria-invalid="
 .banner-pictures img, .promo-photo { height: auto; }
 /* On a phone the header row is only the name, Menu and the bag: Categories, Sell and My orders live inside Menu. */
 @media (max-width: 899px) {
-  .shop-bar .header-links .sell-link, .shop-bar .header-links .orders-link, .shop-bar .header-links .category-menu { display: none; }
+  .shop-bar .header-links .sell-link, .shop-bar .header-links .concierge-link, .shop-bar .header-links .orders-link, .shop-bar .header-links .category-menu { display: none; }
 }
 .shop-bar .brand { white-space: nowrap; }
 /* Menu in the header keeps the 44px tap size (the older .header-links button rule is smaller). */

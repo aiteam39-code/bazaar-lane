@@ -1,0 +1,63 @@
+/* product-wow.css - the editorial product page: a big gallery, then the maker beside the buy box.
+   Tokens only (no colour codes). Loaded after style.css by product.html. */
+
+.product-page { max-width: 1180px; margin-inline: auto; }
+.product-layout { gap: var(--space-5); }
+.product-media { background: var(--surface-sunk); border-radius: var(--radius-lg); padding: var(--space-2); }
+.product-page .product-photo { border-radius: var(--radius-md); margin-bottom: 0; }
+.product-photo.is-fading { animation: wow-crossfade var(--duration-slow, 400ms) ease both; }
+@keyframes wow-crossfade { from { opacity: 0.15; } to { opacity: 1; } }
+.product-media .gallery-thumbs { flex-wrap: nowrap; overflow-x: auto; padding: var(--space-2) 0 var(--space-1); margin: 0; }
+.product-media .gallery-thumb { flex: 0 0 auto; width: 64px; height: 80px; }
+.product-media .gallery-thumb[aria-pressed="true"] { border-color: var(--accent-ink); }
+
+.product-info h1 { font: var(--text-type-display); font-size: clamp(26px, 5vw, 40px); line-height: 1.15; margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+.product-info .vendor-line { font: var(--text-type-label); }
+.product-info .big-price { font-size: 26px; line-height: 32px; }
+.product-info .buy-row { margin: var(--space-4) 0; }
+
+/* The maker card */
+.maker-card {
+  margin: var(--space-5) 0; padding: var(--space-4); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-card);
+  animation: wow-rise var(--duration-slow, 400ms) ease both;
+}
+@keyframes wow-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.maker-eyebrow { font: var(--text-type-caption); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent-ink); margin: 0 0 var(--space-3); }
+.maker-top { display: flex; gap: var(--space-3); align-items: center; }
+.maker-photo {
+  flex: 0 0 auto; width: 72px; height: 72px; border-radius: var(--radius-pill); overflow: hidden;
+  background: var(--accent-soft); color: var(--accent-ink); display: grid; place-items: center; font: var(--text-type-kpi);
+}
+.maker-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.maker-id { min-width: 0; }
+.maker-name { font: var(--text-type-title); margin: 0; overflow-wrap: anywhere; }
+.maker-place { font: var(--text-type-body); color: var(--ink-muted); margin: 0; }
+.maker-rating .rating-line { margin: var(--space-1) 0 0; }
+.maker-handmade {
+  display: inline-block; margin: var(--space-3) 0 0; padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill);
+  background: var(--accent-soft); color: var(--accent-ink); font: var(--text-type-caption);
+}
+.maker-story {
+  margin: var(--space-3) 0 0; font: var(--text-type-body); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.maker-how { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.maker-how h3 { font: var(--text-type-caption); color: var(--ink-muted); margin: 0 0 var(--space-1); }
+.maker-how p { margin: 0; font: var(--text-type-body); overflow-wrap: anywhere; }
+.maker-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: var(--space-4) 0 0; }
+.maker-link { font: var(--text-type-label); color: var(--accent-ink); text-underline-offset: 3px; padding: var(--space-2) 0; }
+.maker-link.primary-link { font-weight: 600; }
+
+/* Sections below: a soft reveal that never hides content (it only plays when motion is allowed) */
+.product-page > section { max-width: 1180px; margin-top: var(--space-6); animation: wow-rise var(--duration-slow, 400ms) ease both; }
+.product-info .facts { list-style: none; padding: var(--space-3) var(--space-4); background: var(--surface-sunk); border-radius: var(--radius-md); }
+
+@media (min-width: 800px) {
+  .product-layout { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: var(--space-6); }
+  .product-media { position: sticky; top: 96px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-photo.is-fading, .maker-card, .product-page > section { animation: none; }
+}

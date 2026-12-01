@@ -43,15 +43,146 @@ function picture(src, alt, className, width, height) {
 
 // ---------- The banner pictures and the promo cards ----------
 
-// The banner's three pictures: each is labelled with its category (the whole group is decoration for screen readers).
-// The first ones are on the first screen, so they load at once.
-function drawBannerPictures(tiles) {
+// ---------- The hero collage, the makers strip and the reveals ----------
+
+// A season's script (Christmas) rewrites the banner's words and button. The hero keeps its own story: when the words
+// change, they are put back, and a season gets one extra link beside the button instead.
+function keepHeroWords() {
+  const title = document.getElementById('banner-title');
+  const line = document.getElementById('banner-line');
+  const button = document.getElementById('banner-button');
+  if (!title || !line || !button) return;
+  const own = { title: title.textContent, line: line.textContent, label: button.textContent, href: button.getAttribute('href') };
+  const restore = () => {
+    if (title.textContent !== own.title) title.textContent = own.title;
+    if (line.textContent !== own.line) line.textContent = own.line;
+    if (button.textContent !== own.label) button.textContent = own.label;
+    if (button.getAttribute('href') !== own.href) button.setAttribute('href', own.href);
+  };
+  new MutationObserver(restore).observe(document.querySelector('.hero-wow .banner-words'), { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href'] });
+  if (document.documentElement.dataset.season === 'christmas') {
+    const gifts = document.querySelector('.hero-link');
+    gifts.textContent = 'Christmas gifts';
+    gifts.href = '/christmas';
+  }
+}
+
+// A pool of handmade products from the API: photographed ones first, one per shop first, so the collage and the makers
+// strip show real work by different makers.
+async function loadPool() {
+  const data = await api('GET', '/api/products?handmade=1&limit=100');
+  const withPhoto = data.products.filter((product) => product.photo_url);
+  const rest = data.products.filter((product) => !product.photo_url);
+  return [...withPhoto, ...rest];
+}
+
+// Up to 6 products from 6 different shops (photographed first).
+function pickCollageProducts(pool) {
+  const seen = new Set();
+  const picked = [];
+  for (const product of pool) {
+    if (seen.has(product.shop_slug)) continue;
+    seen.add(product.shop_slug);
+    picked.push(product);
+    if (picked.length === 6) break;
+  }
+  return picked;
+}
+
+// One collage tile: a link to the product with its photo and the label "Product, Maker · City".
+function collageTile(product, index) {
+  const link = make('a', 'collage-tile tile-' + (index + 1));
+  link.href = product.url;
+  const frame = make('span', 'collage-frame');
+  const photo = make('span', 'collage-photo');
+  const image = picture(product.photo_url || placeholderArt(product.id), product.name, '', 320, 400);
+  if (index < 3) image.loading = 'eager';
+  photo.append(image);
+  const label = make('span', 'collage-label');
+  label.append(make('strong', 'collage-name', product.name), make('span', 'collage-maker', vendorLine(product)));
+  frame.append(photo, label);
+  link.append(frame);
+  return link;
+}
+
+// Draws the collage and lets it lean a little towards the pointer (depth per tile); still with reduced motion.
+function drawCollage(pool) {
   const host = document.getElementById('banner-pictures');
-  host.replaceChildren(...tiles.slice(0, 3).map((tile) => {
-    const image = picture(tile.photo_url || placeholderArt(tile.cover_product_id || tile.id), tile.name, 'banner-picture', 320, 400);
-    image.loading = 'eager';
-    return image;
-  }));
+  host.replaceChildren(...pickCollageProducts(pool).map(collageTile));
+  const hero = host.closest('.hero-wow');
+  if (!hero || reduceMotion.matches) return;
+  let frame = 0;
+  hero.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'touch' || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const box = hero.getBoundingClientRect();
+      host.style.setProperty('--px', (((event.clientX - box.left) / box.width) * 2 - 1).toFixed(3));
+      host.style.setProperty('--py', (((event.clientY - box.top) / box.height) * 2 - 1).toFixed(3));
+    });
+  });
+  hero.addEventListener('pointerleave', () => {
+    host.style.setProperty('--px', '0');
+    host.style.setProperty('--py', '0');
+  });
+}
+
+// One maker card: an arched portrait (the shop's own product photo), the shop, "City, State" and one line of story.
+function makerCard(shop, photoUrl) {
+  const item = make('li', 'maker-item');
+  const link = make('a', 'maker-card');
+  link.href = '/store/' + encodeURIComponent(shop.slug);
+  const arch = make('span', 'maker-arch');
+  arch.append(picture(photoUrl, 'Work by ' + shop.shop_name, '', 240, 300));
+  const place = [shop.city, shop.state].filter(Boolean).join(', ');
+  link.append(arch, make('strong', 'maker-name', shop.shop_name));
+  if (place) link.append(make('span', 'maker-place', place));
+  link.append(make('span', 'maker-story', shop.story || shop.description || ''));
+  item.append(link);
+  return item;
+}
+
+// Up to 6 makers, those with a story and a photo first; a shop without a cover photo borrows one of its own products.
+async function loadMakers(pool) {
+  const data = await api('GET', '/api/makers');
+  const photoOf = (shop) => shop.cover_photo_url
+    || (pool.find((product) => product.shop_slug === shop.slug && product.photo_url) || {}).photo_url || '';
+  const ranked = data.shops.filter((shop) => shop.product_count > 0).map((shop) => ({ shop, photo: photoOf(shop) }))
+    .sort((a, b) => (!!b.photo - !!a.photo) || (!!b.shop.story - !!a.shop.story) || b.shop.product_count - a.shop.product_count);
+  const chosen = ranked.slice(0, 6);
+  document.getElementById('makers-section').classList.toggle('hidden', chosen.length === 0);
+  document.getElementById('makers-strip').replaceChildren(...chosen.map(({ shop, photo }) => makerCard(shop, photo || placeholderArt(shop.slug.length * 7))));
+}
+
+// Soft fade-and-rise for the sections marked wow-reveal that start below the first screen. Content is never left
+// hidden: no IntersectionObserver or reduced motion means no hiding at all, and a timer shows everything after 3 seconds.
+function setUpReveals() {
+  const marked = [...document.querySelectorAll('.wow-reveal')];
+  if (reduceMotion.matches || !('IntersectionObserver' in window)) return;
+  const below = marked.filter((section) => section.getBoundingClientRect().top > window.innerHeight * 0.9);
+  const watcher = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add('wow-in');
+      watcher.unobserve(entry.target);
+    });
+  }, { rootMargin: '0px 0px -8% 0px' });
+  below.forEach((section) => { section.classList.add('wow-hide'); watcher.observe(section); });
+  setTimeout(() => below.forEach((section) => section.classList.add('wow-in')), 3000);
+}
+
+// The "How it is made" line draws itself when it scrolls into view (the CSS shows it whole without motion).
+function setUpThread() {
+  const thread = document.getElementById('thread');
+  if (!thread) return;
+  if (reduceMotion.matches || !('IntersectionObserver' in window)) return thread.classList.add('is-drawn');
+  const watcher = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    thread.classList.add('is-drawn');
+    watcher.disconnect();
+  }, { threshold: 0.35 });
+  watcher.observe(thread);
+  setTimeout(() => thread.classList.add('is-drawn'), 6000);
 }
 
 // One promo card: a soft colour, a bold title, a short line, a white "Order now" pill and a photo on the right.
@@ -368,7 +499,6 @@ window.homeData = moveOldAddresses() ? null : api('GET', '/api/home');
 // The banner pictures, promo cards, top categories and category tiles.
 async function loadHome() {
   const data = await window.homeData;
-  drawBannerPictures(data.categories);
   document.getElementById('promo-cards').replaceChildren(...data.promo_cards.map(promoCard));
   document.querySelector('.promo-section').classList.toggle('hidden', data.promo_cards.length === 0);
   drawTopCategories(data.categories);
@@ -380,6 +510,10 @@ if (window.homeData) {
   window.addEventListener('resize', onScroll, { passive: true });
   loadPickedForYou();
   document.getElementById('toggle-all-rows').addEventListener('click', toggleAllRows);
+  keepHeroWords();
+  setUpReveals();
+  setUpThread();
+  loadPool().catch(() => []).then((pool) => { drawCollage(pool); return loadMakers(pool); }).catch(() => {});
   Promise.all([loadHome(), loadNewProducts(), loadMoreRows(), loadShops()]).then(loadWhileNear).catch((error) => {
     showMessage(document.getElementById('message'), error.message, 'error');
   });

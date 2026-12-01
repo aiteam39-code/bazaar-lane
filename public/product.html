@@ -7,6 +7,7 @@
   <meta name="description" content="Hand-made goods from independent shops.">
   <link rel="stylesheet" href="/kit/components/bundle.css">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/product-wow.css">
 </head>
 <body>
   <header class="site-header" data-customer-header></header>
@@ -33,6 +34,24 @@
           <div id="product-buy" class="buy-row"></div>
           <p id="arrives-christmas" class="arrives-christmas hidden">Arrives before Christmas</p>
           <ul id="product-facts" class="facts"></ul>
+          <aside id="maker-card" class="maker-card hidden" aria-labelledby="maker-card-title">
+            <p class="maker-eyebrow">Made by</p>
+            <div class="maker-top">
+              <div id="maker-photo" class="maker-photo" aria-hidden="true"></div>
+              <div class="maker-id">
+                <h2 id="maker-card-title" class="maker-name"></h2>
+                <p id="maker-place" class="maker-place"></p>
+                <div id="maker-rating" class="maker-rating"></div>
+              </div>
+            </div>
+            <p id="maker-handmade" class="maker-handmade hidden">Handmade, as stated by the shop</p>
+            <p id="maker-story" class="maker-story"></p>
+            <div id="maker-how" class="maker-how hidden">
+              <h3>How it is made</h3>
+              <p id="maker-how-text"></p>
+            </div>
+            <p class="maker-links"><a id="maker-meet" class="maker-link primary-link" href="/">Meet the maker</a> <a id="maker-more" class="maker-link" href="/">More from this shop</a></p>
+          </aside>
           <h2 class="small-heading">About this product</h2>
           <p id="product-description" class="description"></p>
           <div id="details-section" class="hidden">

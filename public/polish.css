@@ -1,0 +1,59 @@
+/* polish.css - the calm, premium finish for every customer page (kit tokens only; loaded by kit.js after style.css). */
+
+html { scroll-behavior: smooth; scroll-padding-top: 120px; }
+@view-transition { navigation: auto; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-fast); }
+
+/* Header: calmer, with a soft shadow instead of a hard line */
+.site-header[data-customer-header] { border-bottom-color: transparent; box-shadow: 0 1px 0 var(--line), var(--shadow-card); }
+.site-header .brand { letter-spacing: -0.01em; }
+.shop-bar .header-search input { border-radius: var(--radius-pill); transition: box-shadow var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.shop-bar .header-search input:focus { box-shadow: var(--shadow-card); }
+.site-header .header-links a, .site-header .header-links button { transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+
+/* Footer: roomier columns, a brand line on top */
+.site-footer { max-width: none; padding-inline: max(var(--space-4), calc((100% - 1120px) / 2)); margin-top: var(--space-7, var(--space-6)); padding-top: var(--space-6); padding-bottom: var(--space-6); background: var(--surface-sunk); border-top: 1px solid var(--line); }
+.footer-brand { max-width: 1120px; margin: 0 auto var(--space-5); }
+.footer-brand-name { margin: 0; font: var(--text-type-title); color: var(--ink); }
+.footer-brand-line { margin: var(--space-1) 0 0; color: var(--ink-muted); font: var(--text-type-body); }
+.footer-title { text-transform: none; letter-spacing: 0.01em; }
+.footer-column a { text-decoration: none; transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.footer-column a:hover { text-decoration: underline; }
+.footer-column a { min-height: 40px; }
+@media (min-width: 760px) { .footer-columns { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6) var(--space-5); } }
+
+/* Buttons and links: hover and press */
+a.button, button.button, .button, .chip { transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+a.button:hover, button.button:hover, .button:hover { box-shadow: var(--shadow-card); }
+a.button:active, button.button:active, .button:active { transform: scale(0.98); box-shadow: none; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Cards: one soft style for products and panels */
+.ik-card-media { border-radius: var(--radius-lg); box-shadow: var(--shadow-card); transition: box-shadow var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.ik-card-vendor { font: 600 13px/18px var(--font-sans); color: var(--ink); letter-spacing: 0; }
+.ik-card-body { gap: var(--space-1); padding-top: var(--space-1); }
+.card { border-radius: var(--radius-lg); }
+main .card { transition: box-shadow var(--dur-base) var(--ease-out); }
+
+/* Page rhythm on the working pages */
+.shop-main { padding-bottom: var(--space-6); }
+.shop-main h1 { letter-spacing: -0.01em; margin-bottom: var(--space-4); }
+.steps { gap: var(--space-2); }
+.cart-summary, .checkout-summary { border-radius: var(--radius-lg); }
+.ik-toast { animation: polish-toast-in var(--dur-base) var(--ease-out) both; }
+@keyframes polish-toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+img, svg { max-width: 100%; }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ik-card:hover .ik-card-media { transform: translateY(-3px); box-shadow: var(--shadow-float); }
+  .ik-card:hover .ik-card-img { transform: scale(1.05); }
+  main a.card:hover, main .card.is-link:hover { box-shadow: var(--shadow-float); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  @view-transition { navigation: none; }
+  .ik-toast { animation: none; }
+  .ik-skel-block::after { animation: none; opacity: 0; }
+  .footer-column a:hover, .ik-card:hover .ik-card-media, .ik-card:hover .ik-card-img { transform: none; }
+  a.button:active, button.button:active { transform: none; }
+}

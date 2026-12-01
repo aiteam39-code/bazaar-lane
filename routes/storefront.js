@@ -163,10 +163,14 @@ router.get('/api/products/:id', async (req, res) => {
   if (!row) throw new HttpError(404, 'This product is not available.');
   if (!req.user) await countView(row.id);
   const shop = await db.get(`
-    SELECT id, shop_name, slug, city, shipping_fee, free_shipping_over, dispatch_days, return_days,
+    SELECT id, shop_name, slug, city, state, story, how_made, shipping_fee, free_shipping_over, dispatch_days, return_days,
       (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS rating,
       (SELECT COUNT(*) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS review_count
     FROM sellers WHERE slug = ?`, row.shop_slug);
+  // The maker card shows the shop's own pictures: up to 3 photos of its products that customers may see.
+  const shopPhotos = await db.all(`SELECT products.photo FROM products JOIN sellers ON sellers.id = products.seller_id
+    WHERE products.seller_id = ? AND ${CUSTOMER_CAN_SEE} AND NULLIF(products.photo, '') IS NOT NULL ORDER BY products.id LIMIT 3`, shop.id);
+  shop.photos = shopPhotos.map((entry) => photoUrl(entry.photo));
   const product = customerProduct(row);
   const { id: shopId, ...shopForCustomers } = shop;
   res.json({

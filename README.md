@@ -52,3 +52,11 @@ Never commit the `pgdata/` and `backups/` folders or a `.env` file. `.gitignore`
 ## Photos
 
 The sample photos in `sample-photos/` are free Unsplash photos. `CREDITS.md` lists each photographer and link.
+
+## Environment variables
+
+Set these in the shell (or in Netlify's settings), never in code or in a file that is shared:
+
+- `DATABASE_URL`: the Postgres connection (live). Without it a laptop starts its own database.
+- `ANTHROPIC_API_KEY`: switches on the Claude features (the concierge at `/concierge` and "Write it for me" on the seller Products page). Read only on the server. Without it the concierge falls back to normal search and the seller helper says it is not switched on.
+- `ANTHROPIC_MODEL` (optional): the model name; the default is a fast one.
