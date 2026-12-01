@@ -125,6 +125,13 @@ You are given a JSON list of products that are in stock. Choose at most ${MAX_PI
 For each pick write one short reason (at most 30 words) in plain, warm words that mentions the maker (shop name) and its city. Do not invent facts, awards, materials, years or claims that are not in the product data. No emoji, no exclamation marks.
 Reply with JSON only, exactly: {"intro": "one short sentence", "picks": [{"id": 12, "reason": "..."}]}`;
 
+// Without the model, a plain sentence built ONLY from the product's own data (no invented words): who made it and where.
+function factsAbout(row) {
+  const place = [row.city, row.state].filter(Boolean).join(', ');
+  const maker = row.shop_name ? `Made by ${row.shop_name}${place ? ' in ' + place : ''}.` : '';
+  return `${maker}${row.handmade === 1 ? ' Handmade, as stated by the shop.' : ''}`.trim();
+}
+
 // POST /api/ai/concierge { question } -> { mode: 'ai' | 'search', note, intro, picks: [{ ...product card fields, reason }] }
 router.post('/api/ai/concierge', async (req, res) => {
   const question = tidy((req.body || {}).question, 1000);
@@ -135,10 +142,10 @@ router.post('/api/ai/concierge', async (req, res) => {
   const { budget, candidates, matched } = await findCandidates(question);
   const searchAnswer = (note) => {
     const list = (matched.length ? matched : candidates).slice(0, 8);
-    return { mode: 'search', note, intro: '', picks: list.map((row) => ({ ...storefront.customerProduct(row), reason: '' })) };
+    return { mode: 'search', note, intro: '', picks: list.map((row) => ({ ...storefront.customerProduct(row), reason: factsAbout(row) })) };
   };
   if (candidates.length === 0) return res.json({ mode: 'search', note: 'We could not find products that fit. Try a different budget or fewer words.', intro: '', picks: [] });
-  if (!aiEnabled()) return res.json(searchAnswer('The concierge is resting, so here are the best matches from search.'));
+  if (!aiEnabled()) return res.json(searchAnswer('Here are the best matches from our catalogue for your words.'));
   try {
     const list = candidates.map((row) => ({
       id: row.id, name: row.name, price_rupees: Math.round(row.price / 100), shop: row.shop_name, city: row.city, state: row.state,

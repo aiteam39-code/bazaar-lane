@@ -58,6 +58,8 @@ function showAnswer(answer) {
   const lead = document.getElementById('answer-intro');
   lead.textContent = answer.intro || '';
   lead.classList.toggle('hidden', !answer.intro);
+  const aiNote = document.querySelector('.concierge-ai-note');
+  if (aiNote) aiNote.classList.toggle('hidden', answer.mode !== 'ai'); // only claim Claude when Claude answered
   const note = document.getElementById('answer-note');
   note.textContent = answer.note || '';
   note.classList.toggle('hidden', !answer.note);
@@ -68,7 +70,7 @@ function showAnswer(answer) {
     item.append(productCard(product));
     if (product.reason) {
       const why = make('p', 'concierge-why');
-      why.append(make('strong', '', 'Why this: '), document.createTextNode(product.reason));
+      why.append(make('strong', '', answer.mode === 'ai' ? 'Why this: ' : 'About this: '), document.createTextNode(product.reason));
       item.append(why);
     }
     list.append(item);

@@ -71,6 +71,32 @@ function getPool() {
   return pool;
 }
 
+// On Vercel many copies of the app run at once and a sleeping copy cannot close its idle connections, which used up
+// Supabase's pooler (EMAXCONN). So there each statement (or transaction) opens its own short connection and closes it
+// straight away: Supabase's transaction pooler (port 6543) is made for exactly this.
+const SERVERLESS = Boolean(process.env.VERCEL);
+
+// A fresh single connection (serverless only).
+async function openClient() {
+  const url = process.env.DATABASE_URL || LOCAL_URL;
+  const ssl = /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false };
+  const client = new pg.Client({ connectionString: url, ssl, connectionTimeoutMillis: 10000 });
+  client.on('error', (err) => console.error('A database connection closed:', err.message));
+  await client.connect();
+  return client;
+}
+
+// Runs work(client) on a one-off connection that is always closed afterwards (serverless), or on the shared pool.
+async function withConnection(work) {
+  if (!SERVERLESS) return work(getPool());
+  const client = await openClient();
+  try {
+    return await work(client);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 // ---------- Running SQL ----------
 
 // Tables whose rows have no numeric id (an INSERT into them does not ask for one back).
@@ -96,9 +122,10 @@ function toPostgres(sql) {
 
 // Runs one statement on the transaction's connection, or on the pool. Errors get plain codes the routes check.
 async function query(sql, values) {
-  const client = transactionClient.getStore() || getPool();
+  const inTransaction = transactionClient.getStore();
+  const run = (client) => client.query(toPostgres(sql), values.map((v) => (v === undefined ? null : v)));
   try {
-    return await client.query(toPostgres(sql), values.map((v) => (v === undefined ? null : v)));
+    return await (inTransaction ? run(inTransaction) : withConnection(run));
   } catch (err) {
     if (err.code === '23505') err.code = 'UNIQUE_VIOLATION';
     else if (err.code === '23514') err.code = 'CHECK_VIOLATION';
@@ -119,8 +146,8 @@ const db = {
   },
   // Several statements with no values (table set-up).
   async exec(sql) {
-    const client = transactionClient.getStore() || getPool();
-    await client.query(sql);
+    const inTransaction = transactionClient.getStore();
+    await (inTransaction ? inTransaction.query(sql) : withConnection((client) => client.query(sql)));
   },
   // One transaction. Inside another transaction it becomes a savepoint, so the outer one still decides.
   async tx(work) {
@@ -137,7 +164,7 @@ const db = {
         throw err;
       }
     }
-    const client = await getPool().connect();
+    const client = SERVERLESS ? await openClient() : await getPool().connect();
     try {
       await client.query('BEGIN');
       const result = await transactionClient.run(client, work);
@@ -147,7 +174,8 @@ const db = {
       await client.query('ROLLBACK').catch(() => {});
       throw err;
     } finally {
-      client.release();
+      if (SERVERLESS) await client.end().catch(() => {});
+      else client.release();
     }
   },
   // Inside a transaction: waits for, then holds until the end, a lock on one named thing (for example one shop's payouts).
