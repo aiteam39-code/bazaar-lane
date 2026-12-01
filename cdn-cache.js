@@ -1,4 +1,4 @@
-// cdn-cache.js - lets Netlify's CDN keep copies of PUBLIC answers for a short while, so a busy moment (many visitors
+// cdn-cache.js - lets the CDN (Netlify's or Vercel's) keep copies of PUBLIC answers for a short while, so a busy moment (many visitors
 // at once) is answered from the CDN instead of starting the function (and the database) for every request.
 // Only for visitors who are NOT logged in (no bl_session cookie) and never for an admin's ?preview. Only answers with
 // status 200 and no cookie being set are kept. Private things (the bag, checkout, tracking, payments, seller and admin
@@ -11,6 +11,7 @@ const PUBLIC_API = new Set(['/api/categories', '/api/header', '/api/info', '/api
 const PUBLIC_API_HEADERS = {
   'Cache-Control': 'public, max-age=60',
   'Netlify-CDN-Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600, durable',
+  'Vercel-CDN-Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600', // the same rule on Vercel
 };
 
 // Customer pages that look the same for every visitor (the server writes their title, description and season look):
@@ -19,6 +20,7 @@ const PUBLIC_PAGE = /^\/(?:|search|sell|christmas|about|how-it-works|faq|contact
 const PUBLIC_PAGE_HEADERS = {
   'Cache-Control': 'public, max-age=0, must-revalidate',
   'Netlify-CDN-Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300, durable',
+  'Vercel-CDN-Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
 };
 
 // True when the request carries a login cookie (then nothing is kept: the answer may be personal).
@@ -55,6 +57,7 @@ function cdnCaching(req, res, next) {
 const PHOTO_HEADERS = {
   'Cache-Control': 'public, max-age=31536000, immutable',
   'Netlify-CDN-Cache-Control': 'public, max-age=31536000, immutable, durable',
+  'Vercel-CDN-Cache-Control': 'public, max-age=31536000, immutable',
 };
 
 module.exports = { cdnCaching, cdnHeadersFor, PHOTO_HEADERS };

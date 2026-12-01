@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm install --omit=dev",
+  "buildCommand": "node scripts/build-static.js",
+  "outputDirectory": "netlify/dist",
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "{public/**,kit/**,sample-photos/**,node_modules/react/umd/**,node_modules/react-dom/umd/**,node_modules/@fontsource/instrument-sans/**,fulfilment-tables.js,sample-stories.js}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
+}
