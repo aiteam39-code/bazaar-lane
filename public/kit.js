@@ -378,7 +378,7 @@ function buildCustomerHeader(host) {
   sell.href = '/sell';
   const orders = make('a', 'orders-link', 'My orders');
   orders.href = '/orders.html';
-  const concierge = make('a', 'concierge-link', 'Ask the concierge');
+  const concierge = make('a', 'concierge-link', 'Ask the local');
   concierge.href = '/concierge';
   nav.append(menu, concierge, sell, orders, accountLink('account-link'), sideMenuButton());
 
@@ -673,7 +673,7 @@ function openSideMenu(button) {
   const close = make('button', 'side-close', 'Close');
   close.type = 'button';
   const shopList = make('ul', 'side-links');
-  for (const [text, address] of [['My orders', '/orders.html'], ['Ask the concierge', '/concierge'], ['Gift boxes', '/gift-boxes'], ['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['Sell on ' + siteName(), '/sell']]) {
+  for (const [text, address] of [['My orders', '/orders.html'], ['Ask the local', '/concierge'], ['Gift boxes', '/gift-boxes'], ['Discover makers', '/makers'], ['Find by photo', '/find-by-photo'], ['Sell on ' + siteName(), '/sell']]) {
     const item = make('li');
     const link = make('a', '', text);
     link.href = address;

@@ -96,7 +96,7 @@ router.post('/api/ai/concierge', async (req, res) => {
 // The concierge page, with its own title and description.
 router.get('/concierge', async (req, res) => {
   await sendPage(res, 'concierge.html', {
-    title: pageTitle('Ask the maker\'s concierge'),
+    title: pageTitle('Ask the local'),
     description: 'Describe a gift or a need in your own words and get hand-picked products from independent Indian makers.',
   });
 });

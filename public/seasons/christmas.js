@@ -1,5 +1,5 @@
 // seasons/christmas.js - the Christmas season's script, loaded ONLY while the season is on (the server writes it into
-// the page). It adds what CSS cannot: gentle snowfall on one canvas BELOW the content (the season's one decoration;
+// the page). It adds what CSS cannot: gentle snowfall on one canvas in front of the page that never takes a click (the season's one moving decoration;
 // never blocks a click, paused when the tab is hidden, off with reduced motion, off at first on the product, bag,
 // checkout and payment pages, with a "Show snow" switch in the header's Menu), the gift-sack bag icon, the warm words for the
 // toast and the order tracker, a soft bell instead of the kit's "add" sound (only if the shopper turned sound on),
@@ -110,24 +110,71 @@
     const flakes = [];
     const size = () => { canvas.width = innerWidth; canvas.height = innerHeight; };
     size();
-    const count = Math.round(Math.min(40, Math.max(14, innerWidth / 32)));
+    // A few flakes only: some soft dots, some six-armed crystals (drawn with lines), all slow and small.
+    const count = Math.round(Math.min(34, Math.max(14, innerWidth / 40)));
     for (let i = 0; i < count; i += 1) {
-      flakes.push({ x: Math.random() * innerWidth, y: Math.random() * innerHeight, r: 1 + Math.random() * 2, speed: 0.2 + Math.random() * 0.4, drift: Math.random() * Math.PI * 2 });
+      const crystal = Math.random() < 0.45;
+      flakes.push({
+        x: Math.random() * innerWidth, y: Math.random() * innerHeight, crystal,
+        r: crystal ? 4 + Math.random() * 4 : 1.5 + Math.random() * 2.2,
+        speed: 0.25 + Math.random() * 0.45, drift: Math.random() * Math.PI * 2, spin: Math.random() * Math.PI, turn: (Math.random() - 0.5) * 0.012,
+      });
     }
-    const colour = getComputedStyle(document.documentElement).getPropertyValue('--line-strong').trim() || 'gray'; // visible on the cream page
+    // White flakes with a thin soft edge so they show on the light pages and on the dark ones.
+    let fill = 'white';
+    let edge = 'gray';
+    const readColours = () => {
+      const style = getComputedStyle(document.documentElement);
+      fill = style.getPropertyValue('--season-snow').trim() || 'white';
+      edge = style.getPropertyValue('--line-strong').trim() || 'gray';
+    };
+    readColours();
     let frame = 0;
+    let ticks = 0;
+    // One six-armed crystal: three lines through the centre, each with a small branch pair near its tip.
+    const drawCrystal = (flake) => {
+      pen.save();
+      pen.translate(flake.x, flake.y);
+      pen.rotate(flake.spin);
+      pen.lineCap = 'round';
+      for (const [width, colour] of [[2.6, edge], [1.3, fill]]) {
+        pen.lineWidth = width;
+        pen.strokeStyle = colour;
+        pen.beginPath();
+        for (let arm = 0; arm < 3; arm += 1) {
+          pen.rotate(Math.PI / 3);
+          pen.moveTo(-flake.r, 0); pen.lineTo(flake.r, 0);
+          for (const end of [-1, 1]) {
+            pen.moveTo(end * flake.r * 0.55, 0); pen.lineTo(end * flake.r * 0.8, flake.r * 0.3);
+            pen.moveTo(end * flake.r * 0.55, 0); pen.lineTo(end * flake.r * 0.8, -flake.r * 0.3);
+          }
+        }
+        pen.stroke();
+      }
+      pen.restore();
+    };
     const draw = () => {
+      ticks += 1;
+      if (ticks % 90 === 0) readColours(); // the theme (light or night) may have changed
       pen.clearRect(0, 0, canvas.width, canvas.height);
-      pen.fillStyle = colour;
-      pen.globalAlpha = 0.6;
       for (const flake of flakes) {
         flake.y += flake.speed;
         flake.drift += 0.01;
-        flake.x += Math.sin(flake.drift) * 0.3;
-        if (flake.y > canvas.height + 4) { flake.y = -4; flake.x = Math.random() * canvas.width; }
-        pen.beginPath();
-        pen.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
-        pen.fill();
+        flake.x += Math.sin(flake.drift) * 0.35;
+        flake.spin += flake.turn;
+        if (flake.y > canvas.height + 10) { flake.y = -10; flake.x = Math.random() * canvas.width; }
+        pen.globalAlpha = flake.crystal ? 0.9 : 0.8;
+        if (flake.crystal) {
+          drawCrystal(flake);
+        } else {
+          pen.beginPath();
+          pen.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+          pen.fillStyle = fill;
+          pen.fill();
+          pen.lineWidth = 0.8;
+          pen.strokeStyle = edge;
+          pen.stroke();
+        }
       }
       frame = requestAnimationFrame(draw);
     };
@@ -166,13 +213,10 @@
   async function dressTheHomePage() {
     const banner = document.querySelector('.home-banner');
     if (location.pathname !== '/' || !banner || banner.classList.contains('is-christmas')) return;
-    // The banner (still the page's one H1 and one accent) speaks for Christmas and leads to the gift collection.
+    // The hero keeps its own words, button and link (home.js guards them); the season only marks the card and its eyebrow.
     banner.classList.add('is-christmas');
-    document.getElementById('banner-title').textContent = 'Christmas gifts from independent makers';
-    document.getElementById('banner-line').textContent = 'Hand-made pickles, clay pots and woven stoles from independent makers. Many shops gift wrap at checkout.';
-    const shop = document.getElementById('banner-button');
-    shop.textContent = 'Shop gifts';
-    shop.href = '/christmas';
+    const eyebrow = banner.querySelector('.hero-eyebrow');
+    if (eyebrow && !/Christmas/.test(eyebrow.textContent)) eyebrow.textContent = 'Handmade India \u00B7 Christmas edition';
     const rows = [];
     for (const [heading, query] of ROWS) {
       const data = await api('GET', '/api/products?' + query).catch(() => ({ products: [] }));
@@ -188,7 +232,24 @@
     (promos || banner).after(...rows);
   }
 
+  // ---------- The footer's greeting: one warm line under the brand line (kit.js draws the footer, so wait for it) ----------
+  function greetInTheFooter() {
+    const footer = document.querySelector('[data-customer-footer]');
+    if (!footer) return;
+    const addLine = () => {
+      const brandLine = footer.querySelector('.footer-brand-line');
+      if (!brandLine || footer.querySelector('.footer-season')) return;
+      const greeting = document.createElement('p');
+      greeting.className = 'footer-season';
+      greeting.textContent = "Season's greetings from every maker";
+      brandLine.after(greeting);
+    };
+    addLine();
+    new MutationObserver(addLine).observe(footer, { childList: true }); // the footer is drawn again now and then
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    greetInTheFooter();
     setTimeout(dressTheBag, 0); // after kit.js has drawn the header
     swapTheAddSound();
     startSnow();

@@ -284,16 +284,16 @@ async function answerRequest(req, res, rawQuery) {
     }
     const saved = savedAnswer(norm, catalogue, budget);
     if (saved) {
-      return res.json(await buildAnswer({ mode: 'saved', ...saved, note: 'Our AI concierge is not available right now, so this is a hand-picked suggestion saved by our team.' }));
+      return res.json(await buildAnswer({ mode: 'saved', ...saved, note: 'Our AI local guide is not available right now, so this is a hand-picked suggestion saved by our team.' }));
     }
     const found = searchMatches(query, catalogue, budget).map((row) => ({ row, reason: factsAbout(row) }));
     return res.json(await buildAnswer({
       mode: 'search', picks: found, unavailable: true,
-      note: found.length ? 'The AI concierge is not available right now, so here are the best matches from search.' : 'The AI concierge is not available right now, and search found nothing for those words. Try a few simpler words, or a budget.',
+      note: found.length ? 'The AI local guide is not available right now, so here are the best matches from search.' : 'The AI local guide is not available right now, and search found nothing for those words. Try a few simpler words, or a budget.',
     }));
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw new HttpError(503, 'The concierge could not answer just now. Please try again in a moment.');
+    throw new HttpError(503, 'The local could not answer just now. Please try again in a moment.');
   }
 }
 

@@ -16,7 +16,7 @@ function showConciergeBanner(found) {
   const words = search.split(/\s+/).filter(Boolean).length;
   const banner = document.getElementById('concierge-banner');
   if (!search || search.length > 300 || (found > 0 && words < 4)) { banner.classList.add('hidden'); return; }
-  const link = make('a', 'button secondary', 'Try the gift concierge for this');
+  const link = make('a', 'button secondary', 'Try asking the local for this');
   link.href = '/concierge?q=' + encodeURIComponent(search);
   banner.replaceChildren(make('p', '', found === 0 ? 'Nothing matched those words exactly.' : 'This sounds like a gift request.'), link);
   banner.classList.remove('hidden');
