@@ -111,12 +111,12 @@
     const size = () => { canvas.width = innerWidth; canvas.height = innerHeight; };
     size();
     // A few flakes only: some soft dots, some six-armed crystals (drawn with lines), all slow and small.
-    const count = Math.round(Math.min(34, Math.max(14, innerWidth / 40)));
+    const count = Math.round(Math.min(14, Math.max(6, innerWidth / 100)));
     for (let i = 0; i < count; i += 1) {
-      const crystal = Math.random() < 0.45;
+      const crystal = Math.random() < 0.3;
       flakes.push({
         x: Math.random() * innerWidth, y: Math.random() * innerHeight, crystal,
-        r: crystal ? 4 + Math.random() * 4 : 1.5 + Math.random() * 2.2,
+        r: crystal ? 3.5 + Math.random() * 3 : 1.3 + Math.random() * 1.7,
         speed: 0.25 + Math.random() * 0.45, drift: Math.random() * Math.PI * 2, spin: Math.random() * Math.PI, turn: (Math.random() - 0.5) * 0.012,
       });
     }
@@ -163,7 +163,7 @@
         flake.x += Math.sin(flake.drift) * 0.35;
         flake.spin += flake.turn;
         if (flake.y > canvas.height + 10) { flake.y = -10; flake.x = Math.random() * canvas.width; }
-        pen.globalAlpha = flake.crystal ? 0.9 : 0.8;
+        pen.globalAlpha = flake.crystal ? 0.8 : 0.65;
         if (flake.crystal) {
           drawCrystal(flake);
         } else {
@@ -215,8 +215,6 @@
     if (location.pathname !== '/' || !banner || banner.classList.contains('is-christmas')) return;
     // The hero keeps its own words, button and link (home.js guards them); the season only marks the card and its eyebrow.
     banner.classList.add('is-christmas');
-    const eyebrow = banner.querySelector('.hero-eyebrow');
-    if (eyebrow && !/Christmas/.test(eyebrow.textContent)) eyebrow.textContent = 'Handmade India \u00B7 Christmas edition';
     const rows = [];
     for (const [heading, query] of ROWS) {
       const data = await api('GET', '/api/products?' + query).catch(() => ({ products: [] }));
