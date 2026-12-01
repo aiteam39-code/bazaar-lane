@@ -33,7 +33,11 @@ router.get('/api/makers', async (req, res) => {
       (SELECT COUNT(*) FROM products WHERE products.seller_id = sellers.id AND products.active = 1 AND products.deleted = 0
          AND products.hidden = 0 AND products.stock > 0) AS product_count,
       (SELECT products.photo FROM products WHERE products.seller_id = sellers.id AND products.active = 1 AND products.deleted = 0
-         AND products.hidden = 0 AND products.photo IS NOT NULL AND products.photo <> '' ORDER BY products.stock = 0, products.id LIMIT 1) AS cover,
+         AND products.hidden = 0 AND products.photo IS NOT NULL AND products.photo <> '' ORDER BY products.stock = 0,
+           -- prefer a product from the shop's own main category (so a soap maker is not shown with a baby photo)
+           (products.category_id = (SELECT p2.category_id FROM products p2 WHERE p2.seller_id = sellers.id AND p2.deleted = 0
+              GROUP BY p2.category_id ORDER BY COUNT(*) DESC, p2.category_id LIMIT 1)) DESC,
+           products.id LIMIT 1) AS cover,
       (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS rating,
       (SELECT COUNT(*) FROM reviews WHERE reviews.seller_id = sellers.id AND reviews.hidden = 0) AS review_count
     FROM sellers WHERE sellers.status = 'active'
